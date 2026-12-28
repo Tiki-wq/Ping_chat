@@ -14,8 +14,10 @@ import '../sounds.dart';
 import '../theme.dart';
 import '../widgets/emoji_text.dart';
 import '../voice_player.dart';
+import '../widgets/audio_sheet.dart';
 import '../widgets/avatar.dart';
-import 'call_screen.dart' show CallButton;
+import '../widgets/call_effects.dart';
+import 'call_screen.dart' show CallBar, CallButton;
 
 const _backdrop = Color(0xFF11162A);
 
@@ -119,8 +121,11 @@ class _IncomingGroupCallState extends State<IncomingGroupCall> {
           child: Column(
             children: [
               const Spacer(),
-              Avatar(name: widget.title, size: 128, isGroup: true),
-              const SizedBox(height: 22),
+              PingRings(
+                size: 128,
+                child: Avatar(name: widget.title, size: 128, isGroup: true),
+              ),
+              const SizedBox(height: 64),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: EmojiText(widget.title,
@@ -396,11 +401,23 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     );
   }
 
-  Widget _buttons() => Wrap(
-        alignment: WrapAlignment.center,
-        spacing: 16,
-        runSpacing: 12,
+  void _sound() => showAudioSheet(
+        context,
+        volume: _call.volume,
+        onVolume: _call.setVolume,
+        onOutput: _call.useOutput,
+      );
+
+  Widget _buttons() => CallBar(
         children: [
+          if (kIsWeb)
+            CallButton(
+                _call.volume == 0
+                    ? CupertinoIcons.speaker_slash_fill
+                    : CupertinoIcons.speaker_3_fill,
+                'Speaker',
+                _sound,
+                on: _call.volume == 0),
           CallButton(
               _call.muted
                   ? CupertinoIcons.mic_slash_fill
@@ -417,7 +434,11 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           if (_call.video && !kIsWeb)
             CallButton(CupertinoIcons.camera_rotate, 'Flip', _call.flipCamera),
           if (!kIsWeb)
-            CallButton(CupertinoIcons.speaker_3_fill, 'Speaker',
+            CallButton(
+                _call.speakerOn
+                    ? CupertinoIcons.speaker_3_fill
+                    : CupertinoIcons.ear,
+                _call.speakerOn ? 'Speaker' : 'Earpiece',
                 () => _call.setSpeaker(!_call.speakerOn),
                 on: _call.speakerOn),
           CallButton(CupertinoIcons.phone_down_fill, 'Leave', _call.hangUp,

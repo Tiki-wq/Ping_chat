@@ -3,30 +3,47 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
-import '../appearance.dart';
+import '../alerts.dart';
 import '../models.dart';
+import '../people.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
+import '../services/push.dart';
 import '../seen_stories.dart';
 import '../sounds.dart';
 import '../theme.dart';
 import '../widgets/emoji_text.dart';
 import '../time_format.dart';
 import '../widgets/avatar.dart';
+import '../widgets/menu.dart';
+import '../widgets/motion.dart';
 import '../widgets/pull_to_refresh.dart';
 import '../widgets/story_row.dart';
 import 'call_screen.dart';
 import 'chat_screen.dart';
-import 'edit_profile_screen.dart';
 import 'group_call_screen.dart';
 import 'new_chat_screen.dart';
-import 'privacy_screen.dart';
 import 'story_screens.dart';
 
+/// Which chats the list shows.
+enum _Show {
+  all('All'),
+  unread('Unread'),
+  groups('Groups'),
+  archived('Archived');
+
+  const _Show(this.label);
+
+  final String label;
+}
+
 class ChatsScreen extends StatefulWidget {
-  const ChatsScreen({super.key, required this.service});
+  const ChatsScreen({super.key, required this.service, required this.chats});
 
   final ChatService service;
+
+  /// Kept up to date for the other tabs.
+  final ValueNotifier<List<Conversation>> chats;
 
   @override
   State<ChatsScreen> createState() => _ChatsScreenState();
@@ -40,6 +57,10 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
   late AppUser _lastMe = widget.service.me!;
   AppUser get _me => _lastMe = widget.service.me ?? _lastMe;
   String _filter = '';
+  _Show _show = _Show.all;
+
+  /// Only the first list plays the entrance animation.
+  bool _entered = false;
   Map<String, int>? _unread;
   List<Suggestion> _suggestions = [];
   StreamSubscription<Call>? _callsSub;
@@ -58,18 +79,23 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     SeenStories.instance.load();
     WidgetsBinding.instance.addObserver(this);
     widget.service.blocked.addListener(_redraw);
+    widget.service.friends.addListener(_friendsChanged);
     _setOnline(true);
     _online = Timer.periodic(const Duration(minutes: 2), (_) {
       if (_isVisible) _setOnline(true);
     });
     _callsSub =
         widget.service.calls?.incoming().listen(_ring, onError: (Object _) {});
+    Push.instance.tapped.addListener(_openTapped);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openTapped());
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    Push.instance.tapped.removeListener(_openTapped);
     widget.service.blocked.removeListener(_redraw);
+    widget.service.friends.removeListener(_friendsChanged);
     _online?.cancel();
     _callsSub?.cancel();
     _storySub?.cancel();
@@ -84,6 +110,11 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     _storyPeople = null; // Follows the stories again too.
     _watchStories(_chats);
     return widget.service.refresh();
+  }
+
+  /// Friends share their stories with you too.
+  void _friendsChanged() {
+    if (mounted && _unread != null) _watchStories(_chats);
   }
 
   void _redraw() {
@@ -118,6 +149,9 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       return;
     }
     calls.busy = true;
+    Alerts.instance.show(call.callerName,
+        call.video ? 'Incoming video call' : 'Incoming voice call',
+        tag: 'call');
     Navigator.of(context).push(CupertinoPageRoute<void>(
       fullscreenDialog: true,
       builder: (_) => IncomingCall(calls: calls, call: call),
@@ -131,19 +165,30 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     final now = {for (final c in chats) c.id: c.unread[_me.id] ?? 0};
     _unread = now;
     _chats = chats;
+    // Not during a screen update.
+    scheduleMicrotask(() {
+      if (mounted) widget.chats.value = chats;
+    });
     _watchStories(chats);
     _ringGroupCalls(chats);
     if (before == null) {
       _loadSuggestions(chats);
-    } else if (now.entries.any((e) => e.value > (before[e.key] ?? 0))) {
-      Sounds.instance.receive();
+    } else {
+      final fresh = chats.where((c) =>
+          !c.mutedBy.contains(_me.id) &&
+          (now[c.id] ?? 0) > (before[c.id] ?? 0));
+      if (fresh.isNotEmpty) Sounds.instance.receive();
+      for (final c in fresh) {
+        Alerts.instance.show(c.titleFor(_me.id), c.lastText, tag: c.id);
+      }
     }
     return chats;
   }
 
-  /// Follows the stories of everyone who has written to you.
+  /// Follows the stories of your friends and everyone who has written to you.
   void _watchStories(List<Conversation> chats) {
     final people = {
+      ...widget.service.friends.value.ids,
       for (final c in chats)
         if (!c.isGroup) ...c.othersThan(_me.id).where(c.spoke.contains),
     };
@@ -198,7 +243,8 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       final name = c.names[userId];
       if (name != null) return name;
     }
-    return 'Someone';
+    // A friend you have not chatted with yet.
+    return People.instance.find(userId)?.name ?? 'Someone';
   }
 
   void _newStory() {
@@ -229,14 +275,22 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _replyToStory(Story story, String text) async {
-    final chat = _chats
-        .firstWhere((c) => !c.isGroup && c.members.contains(story.ownerId));
+    var chat = _chats
+        .where((c) => !c.isGroup && c.members.contains(story.ownerId))
+        .firstOrNull;
+    if (chat == null) {
+      // A friend you have not chatted with yet.
+      final id = await widget.service.openConversation([
+        AppUser(id: story.ownerId, name: _nameOf(story.ownerId), username: '')
+      ]);
+      chat = await widget.service.conversation(id).first;
+    }
     // Shown above the reply like any quoted message.
     final quote = story.text.isEmpty
         ? 'Story: photo'
         : 'Story: ${story.text.characters.take(90)}';
     await widget.service.sendMessage(
-        chat,
+        chat!,
         Draft(
           text: text,
           replyTo: Message(
@@ -247,27 +301,42 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
         ));
   }
 
-  Future<void> _togglePin(Conversation chat) async {
+  Future<void> _chatMenu(Conversation chat) async {
     final pinned = chat.pinnedBy.contains(_me.id);
-    final choice = await showCupertinoModalPopup<bool>(
-      context: context,
-      builder: (sheet) => CupertinoActionSheet(
-        title: EmojiText(chat.titleFor(_me.id)),
-        actions: [
-          CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(sheet, true),
-            child: Text(pinned ? 'Unpin chat' : 'Pin to the top'),
-          ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(sheet),
-          child: const Text('Cancel'),
-        ),
+    final muted = chat.mutedBy.contains(_me.id);
+    final archived = chat.archivedBy.contains(_me.id);
+    final choice = await showPingMenu<String>(
+      context,
+      header: Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Avatar.chat(chat, _me.id, size: 64),
       ),
+      title: chat.titleFor(_me.id),
+      items: [
+        MenuItem('pin', pinned ? 'Unpin chat' : 'Pin to the top',
+            pinned ? CupertinoIcons.pin_slash : CupertinoIcons.pin),
+        MenuItem('mute', muted ? 'Turn sounds on' : 'Mute',
+            muted ? CupertinoIcons.bell : CupertinoIcons.bell_slash),
+        MenuItem('archive', archived ? 'Move back to chats' : 'Archive',
+            CupertinoIcons.archivebox),
+        if ((chat.unread[_me.id] ?? 0) > 0)
+          const MenuItem(
+              'read', 'Mark as read', CupertinoIcons.checkmark_circle),
+      ],
     );
-    if (choice != true) return;
+    if (choice == null) return;
+    final service = widget.service;
     try {
-      await widget.service.setPinned(chat.id, !pinned);
+      switch (choice) {
+        case 'pin':
+          await service.setPinned(chat.id, !pinned);
+        case 'mute':
+          await service.setMuted(chat.id, !muted);
+        case 'archive':
+          await service.setArchived(chat.id, !archived);
+        case 'read':
+          await service.markRead(chat.id);
+      }
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -284,8 +353,27 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// Opens the chat of a notification. A call that is still ringing then
+  /// shows on top by itself, like any other call.
+  void _openTapped() {
+    final tap = Push.instance.tapped.value;
+    if (tap == null || !mounted) return;
+    Push.instance.tapped.value = null;
+    // Never covers a call that is ringing or going on.
+    if (tap.to != _me.id || (widget.service.calls?.busy ?? false)) return;
+    Route<void>? top;
+    Navigator.of(context).popUntil((route) {
+      top = route;
+      return true; // Only looks: nothing is closed.
+    });
+    if (top?.settings.name != 'chat/${tap.conversationId}') {
+      _open(tap.conversationId);
+    }
+  }
+
   void _open(String conversationId) {
     Navigator.of(context).push(CupertinoPageRoute<void>(
+      settings: RouteSettings(name: 'chat/$conversationId'),
       builder: (_) =>
           ChatScreen(service: widget.service, conversationId: conversationId),
     ));
@@ -302,102 +390,21 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     if (id != null && mounted) _open(id);
   }
 
-  Future<void> _chooseAppearance() async {
-    const options = {
-      ThemeMode.dark: 'On',
-      ThemeMode.light: 'Off',
-      ThemeMode.system: 'Same as my phone',
-    };
-    final now = Appearance.instance.value;
-    final mode = await showCupertinoModalPopup<ThemeMode>(
-      context: context,
-      builder: (sheet) => CupertinoActionSheet(
-        title: const Text('Dark mode'),
-        actions: [
-          for (final option in options.entries)
-            CupertinoActionSheetAction(
-              onPressed: () => Navigator.pop(sheet, option.key),
-              child: Semantics(
-                selected: option.key == now,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(option.value),
-                    if (option.key == now) ...[
-                      const SizedBox(width: 8),
-                      const Icon(CupertinoIcons.checkmark, size: 19),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(sheet),
-          child: const Text('Cancel'),
-        ),
-      ),
-    );
-    if (mode != null) await Appearance.instance.choose(mode);
-  }
-
-  Future<void> _account() async {
-    final soundsOn = Sounds.instance.isOn;
-    final choice = await showCupertinoModalPopup<String>(
-      context: context,
-      builder: (sheet) => CupertinoActionSheet(
-        title: EmojiText(_me.name),
-        message: Text('@${_me.username}'),
-        actions: [
-          CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(sheet, 'profile'),
-            child: const Text('Edit profile'),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(sheet, 'privacy'),
-            child: const Text('Privacy and account'),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(sheet, 'dark'),
-            child: const Text('Dark mode'),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(sheet, 'sounds'),
-            child: Text(soundsOn ? 'Turn sounds off' : 'Turn sounds on'),
-          ),
-          CupertinoActionSheetAction(
-            isDestructiveAction: true,
-            onPressed: () => Navigator.pop(sheet, 'signOut'),
-            child: const Text('Sign out'),
-          ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(sheet),
-          child: const Text('Cancel'),
-        ),
-      ),
-    );
-    if (choice == 'profile' && mounted) {
-      await Navigator.of(context).push(CupertinoPageRoute<void>(
-        fullscreenDialog: true,
-        builder: (_) => EditProfileScreen(service: widget.service),
-      ));
-      if (mounted) setState(() {});
-    }
-    if (choice == 'dark' && mounted) await _chooseAppearance();
-    if (choice == 'privacy' && mounted) {
-      await Navigator.of(context).push(CupertinoPageRoute<void>(
-          builder: (_) => PrivacyScreen(service: widget.service)));
-    }
-    if (choice == 'sounds') await Sounds.instance.setOn(!soundsOn);
-    if (choice == 'signOut') await widget.service.signOut();
-  }
-
   List<Conversation> _visible(List<Conversation> all) {
     final q = _filter.trim().toLowerCase();
     final shown = all.where((c) {
       // A one-to-one chat appears once it has a first message.
       if (!c.isGroup && c.lastText.isEmpty) return false;
+      final archived = c.archivedBy.contains(_me.id);
+      if (q.isEmpty) {
+        final fits = switch (_show) {
+          _Show.all => !archived,
+          _Show.unread => !archived && (c.unread[_me.id] ?? 0) > 0,
+          _Show.groups => !archived && c.isGroup,
+          _Show.archived => archived,
+        };
+        if (!fits) return false;
+      }
       return q.isEmpty ||
           c.titleFor(_me.id).toLowerCase().contains(q) ||
           c.lastText.toLowerCase().contains(q);
@@ -428,13 +435,8 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                   IconButton(
                     tooltip: 'New chat',
                     onPressed: _newChat,
-                    icon: const Icon(CupertinoIcons.square_pencil,
+                    icon: Icon(CupertinoIcons.square_pencil,
                         color: AppColors.accent, size: 27),
-                  ),
-                  IconButton(
-                    tooltip: 'Account',
-                    onPressed: _account,
-                    icon: Avatar(name: _me.name, size: 32, userId: _me.id),
                   ),
                 ],
               ),
@@ -458,6 +460,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                 onAdd: _newStory,
                 onOpen: _openStory,
               ),
+            if (_filter.isEmpty) _chips(colors),
             Expanded(
               child: PullToRefresh(
                 onRefresh: _reload,
@@ -474,10 +477,21 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                     if (chats.isEmpty) {
                       return _notice(
                           colors,
-                          _filter.isEmpty
-                              ? 'No chats yet. Tap the pencil to start one.'
-                              : 'No results for “$_filter”.');
+                          _filter.isNotEmpty
+                              ? 'No results for “$_filter”.'
+                              : switch (_show) {
+                                  _Show.all =>
+                                    'No chats yet. Tap the pencil to start one.',
+                                  _Show.unread => 'You are all caught up.',
+                                  _Show.groups => 'No groups yet.',
+                                  _Show.archived =>
+                                    'No archived chats. Press and hold a chat '
+                                        'to archive it.',
+                                });
                     }
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      _entered = true;
+                    });
                     return ListView.separated(
                       physics: const AlwaysScrollableScrollPhysics(),
                       keyboardDismissBehavior:
@@ -485,7 +499,12 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                       itemCount: chats.length,
                       separatorBuilder: (_, __) =>
                           Divider(height: 1, indent: 88, color: colors.divider),
-                      itemBuilder: (_, i) => _tile(colors, chats[i]),
+                      itemBuilder: (_, i) => _entered
+                          ? _tile(colors, chats[i])
+                          : FadeSlideIn(
+                              key: ValueKey(chats[i].id),
+                              index: i,
+                              child: _tile(colors, chats[i])),
                     );
                   },
                 ),
@@ -496,6 +515,38 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       ),
     );
   }
+
+  Widget _chips(AppColors colors) => SizedBox(
+        height: 46,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+          children: [
+            for (final show in _Show.values)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Pressable(
+                  selected: show == _show,
+                  onTap: () => setState(() => _show = show),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.symmetric(horizontal: 15),
+                    decoration: BoxDecoration(
+                      color: show == _show ? AppColors.accent : colors.field,
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Text(show.label,
+                        style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: show == _show ? Colors.white : colors.text)),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
 
   /// Scrolls, so that swiping down works here too.
   Widget _notice(AppColors colors, String text) => CustomScrollView(
@@ -531,8 +582,8 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
 
     return InkWell(
       onTap: () => _open(c.id),
-      onLongPress: () => _togglePin(c),
-      onSecondaryTap: () => _togglePin(c),
+      onLongPress: () => _chatMenu(c),
+      onSecondaryTap: () => _chatMenu(c),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(6, 10, 16, 10),
         child: Row(
@@ -541,7 +592,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
               width: 16,
               child: unread == 0
                   ? null
-                  : const Icon(Icons.circle,
+                  : Icon(Icons.circle,
                       size: 11,
                       color: AppColors.accent,
                       semanticLabel: 'Unread'),
@@ -564,6 +615,14 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                                 color: colors.text)),
                       ),
                       const SizedBox(width: 8),
+                      if (c.mutedBy.contains(_me.id))
+                        Padding(
+                          padding: const EdgeInsets.only(right: 5),
+                          child: Icon(CupertinoIcons.bell_slash_fill,
+                              size: 14,
+                              color: colors.secondary,
+                              semanticLabel: 'Muted'),
+                        ),
                       if (c.pinnedBy.contains(_me.id))
                         Padding(
                           padding: const EdgeInsets.only(right: 5),

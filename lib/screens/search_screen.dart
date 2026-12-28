@@ -95,8 +95,7 @@ class _SearchScreenState extends State<SearchScreen> {
         titleSpacing: 0,
         leading: IconButton(
           tooltip: 'Back',
-          icon: const Icon(CupertinoIcons.back,
-              color: AppColors.accent, size: 30),
+          icon: Icon(CupertinoIcons.back, color: AppColors.accent, size: 30),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Padding(
@@ -244,8 +243,7 @@ class _AroundMessage extends StatelessWidget {
         centerTitle: true,
         leading: IconButton(
           tooltip: 'Back',
-          icon: const Icon(CupertinoIcons.back,
-              color: AppColors.accent, size: 30),
+          icon: Icon(CupertinoIcons.back, color: AppColors.accent, size: 30),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(dayLabel(messages[index].sentAt),

@@ -51,3 +51,6 @@ key.properties
 
 # Your own call relay login
 /relay.json
+
+# Cloud Functions packages
+node_modules/
