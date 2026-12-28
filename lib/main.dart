@@ -62,7 +62,9 @@ class _PingStartState extends State<PingStart> {
   Future<void> _load() async {
     if (_error != null) setState(() => _error = null);
     try {
-      final service = await widget.load();
+      // A stuck connection should not leave people on the splash.
+      final service =
+          await widget.load().timeout(const Duration(seconds: 25));
       if (mounted) setState(() => _service = service);
     } catch (_) {
       if (mounted) {
