@@ -50,6 +50,10 @@ abstract class ChatService {
   Future<void> setOnline(bool online);
   Future<void> setHidesSeen(bool hides);
 
+  /// Connects again and checks for anything new. Throws if there is no
+  /// connection.
+  Future<void> refresh();
+
   /// Null if they don't share it with you.
   Stream<Presence?> presence(String userId);
 

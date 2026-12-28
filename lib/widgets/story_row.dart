@@ -22,7 +22,9 @@ class StoryRow extends StatelessWidget {
   final List<Story> stories;
   final String Function(String userId) nameOf;
   final VoidCallback onAdd;
-  final void Function(String userId, List<Story> stories) onOpen;
+
+  /// Everyone whose stories come one after another, and who to begin with.
+  final void Function(List<List<Story>> people, int start) onOpen;
 
   static bool _isNew(List<Story> list) =>
       list.any((s) => !SeenStories.instance.contains(s.id));
@@ -63,17 +65,17 @@ class StoryRow extends StatelessWidget {
               name: me.name,
               label: 'Your story',
               ring: mine == null ? null : colors.divider,
-              onTap: mine == null ? onAdd : () => onOpen(me.id, mine),
+              onTap: mine == null ? onAdd : () => onOpen([mine], 0),
               badge: _addButton(colors),
             ),
-            for (final entry in others)
+            for (final (i, entry) in others.indexed)
               _person(
                 colors,
                 id: entry.key,
                 name: nameOf(entry.key),
                 label: nameOf(entry.key).split(' ').first,
                 ring: _isNew(entry.value) ? AppColors.accent : colors.divider,
-                onTap: () => onOpen(entry.key, entry.value),
+                onTap: () => onOpen([for (final e in others) e.value], i),
               ),
           ],
         ),

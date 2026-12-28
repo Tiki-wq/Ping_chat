@@ -11,6 +11,7 @@ import '../people.dart';
 import 'call_service.dart';
 import 'chat_service.dart';
 import 'group_call_service.dart';
+import 'live_streams.dart';
 
 /// Data layout in Firestore:
 ///   users/{uid}                          name, username
@@ -23,6 +24,8 @@ class FirebaseChatService implements ChatService {
   final _auth = FirebaseAuth.instance;
   final _db = FirebaseFirestore.instance;
   final _authChanges = StreamController<AppUser?>.broadcast();
+
+  final _live = LiveStreams();
 
   AppUser? _me;
 
@@ -40,7 +43,9 @@ class FirebaseChatService implements ChatService {
   CallService? get calls {
     final user = _me;
     if (user == null) return null;
-    if (_calls?.me.id != user.id) _calls = CallService(user);
+    if (_calls?.me.id != user.id) {
+      _calls = CallService(user, _live);
+    }
     return _calls?..me = user;
   }
 
@@ -70,7 +75,7 @@ class FirebaseChatService implements ChatService {
     final user = _me;
     if (user == null) return;
     People.instance.put(user);
-    _blocksSub = _blocks.snapshots().listen((s) {
+    _blocksSub = _live.follow(_blocks.snapshots).listen((s) {
       blocked.value = {
         for (final doc in s.docs)
           doc.id: doc.data()['name'] as String? ?? 'Someone',
@@ -439,28 +444,57 @@ class FirebaseChatService implements ChatService {
   }
 
   @override
-  Stream<List<Conversation>> conversations() => _conversations
-      .where('members', arrayContains: _uid)
-      .snapshots()
-      .map((s) => s.docs.map((d) => _conversationFrom(d.id, d.data())).toList()
-        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)));
+  Stream<List<Conversation>> conversations() {
+    final mine = _conversations.where('members', arrayContains: _uid);
+    return _live.follow(mine.snapshots).map((s) =>
+        s.docs.map((d) => _conversationFrom(d.id, d.data())).toList()
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)));
+  }
+
+  Future<void>? _refreshing;
+
+  @override
+  Future<void> refresh() =>
+      _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
+
+  Future<void> _refresh() async {
+    // A phone that slept can keep a dead connection open for minutes. Turning
+    // the network off and on makes Firestore connect again and catch up. Not
+    // during a call, which is set up over the same connection.
+    if (!(_calls?.busy ?? false)) {
+      try {
+        await _db.disableNetwork();
+      } finally {
+        await _db.enableNetwork();
+      }
+    }
+    _live.restartStopped();
+    // Asks the server itself, so this only succeeds if we are really online.
+    await _conversations
+        .where('members', arrayContains: _uid)
+        .limit(1)
+        .get(const GetOptions(source: Source.server))
+        .timeout(const Duration(seconds: 12));
+  }
 
   @override
   Stream<Conversation?> conversation(String id) =>
-      _conversations.doc(id).snapshots().map((doc) {
+      _live.follow(_conversations.doc(id).snapshots).map((doc) {
         final data = doc.data();
         return data == null ? null : _conversationFrom(doc.id, data);
       });
 
   @override
-  Stream<List<Message>> messages(String conversationId, {required int limit}) =>
-      _conversations
-          .doc(conversationId)
-          .collection('messages')
-          .orderBy('sentAt', descending: true)
-          .limit(limit)
-          .snapshots(includeMetadataChanges: true)
-          .map((s) => s.docs.map(_messageFrom).toList());
+  Stream<List<Message>> messages(String conversationId, {required int limit}) {
+    final newest = _conversations
+        .doc(conversationId)
+        .collection('messages')
+        .orderBy('sentAt', descending: true)
+        .limit(limit);
+    return _live
+        .follow(() => newest.snapshots(includeMetadataChanges: true))
+        .map((s) => s.docs.map(_messageFrom).toList());
+  }
 
   @override
   Future<List<AppUser>> searchUsers(String query) async {
@@ -840,9 +874,12 @@ class FirebaseChatService implements ChatService {
       onListen: () {
         final now = Timestamp.now();
         for (final id in {_uid, ...people}) {
-          subs.add(_storiesOf(id)
-              .where('expiresAt', isGreaterThan: now)
-              .snapshots()
+          final current = _storiesOf(id).where('expiresAt', isGreaterThan: now);
+          subs.add(_live
+              .follow(current.snapshots,
+                  // Not shared with me: trying again would not help.
+                  retry: (e) =>
+                      e is! FirebaseException || e.code != 'permission-denied')
               .listen((s) {
             found[id] = [
               for (final d in s.docs) _storyFrom(id, d.id, d.data())

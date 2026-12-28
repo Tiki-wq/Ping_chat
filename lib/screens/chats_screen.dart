@@ -13,6 +13,7 @@ import '../theme.dart';
 import '../widgets/emoji_text.dart';
 import '../time_format.dart';
 import '../widgets/avatar.dart';
+import '../widgets/pull_to_refresh.dart';
 import '../widgets/story_row.dart';
 import 'call_screen.dart';
 import 'chat_screen.dart';
@@ -77,6 +78,13 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
 
   Timer? _online;
   bool _isVisible = true;
+  DateTime _leftAt = DateTime.now();
+
+  Future<void> _reload() {
+    _storyPeople = null; // Follows the stories again too.
+    _watchStories(_chats);
+    return widget.service.refresh();
+  }
 
   void _redraw() {
     if (mounted) setState(() {});
@@ -93,6 +101,13 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     if (visible == _isVisible) return;
     _isVisible = visible;
     _setOnline(visible);
+    if (!visible) {
+      _leftAt = DateTime.now();
+    } else if (DateTime.now().difference(_leftAt) >
+        const Duration(seconds: 30)) {
+      // The connection may have died in the meantime.
+      _reload().ignore();
+    }
   }
 
   void _ring(Call call) {
@@ -193,14 +208,22 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     ));
   }
 
-  void _openStory(String userId, List<Story> stories) {
+  void _openStory(List<List<Story>> people, int start) {
     Navigator.of(context).push(CupertinoPageRoute<void>(
       fullscreenDialog: true,
       builder: (_) => StoryViewer(
         service: widget.service,
-        name: userId == _me.id ? _me.name : _nameOf(userId),
-        stories: stories,
-        onReply: userId == _me.id ? null : _replyToStory,
+        people: [
+          for (final stories in people)
+            StoryPerson(
+              name: stories.first.ownerId == _me.id
+                  ? _me.name
+                  : _nameOf(stories.first.ownerId),
+              stories: stories,
+            ),
+        ],
+        start: start,
+        onReply: _replyToStory,
       ),
     ));
   }
@@ -436,32 +459,36 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                 onOpen: _openStory,
               ),
             Expanded(
-              child: StreamBuilder<List<Conversation>>(
-                stream: _stream,
-                builder: (context, snapshot) {
-                  if (snapshot.hasError) {
-                    return _notice(colors, 'Could not load your chats.');
-                  }
-                  if (!snapshot.hasData) {
-                    return const Center(child: CupertinoActivityIndicator());
-                  }
-                  final chats = _visible(snapshot.data!);
-                  if (chats.isEmpty) {
-                    return _notice(
-                        colors,
-                        _filter.isEmpty
-                            ? 'No chats yet. Tap the pencil to start one.'
-                            : 'No results for “$_filter”.');
-                  }
-                  return ListView.separated(
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    itemCount: chats.length,
-                    separatorBuilder: (_, __) =>
-                        Divider(height: 1, indent: 88, color: colors.divider),
-                    itemBuilder: (_, i) => _tile(colors, chats[i]),
-                  );
-                },
+              child: PullToRefresh(
+                onRefresh: _reload,
+                child: StreamBuilder<List<Conversation>>(
+                  stream: _stream,
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError) {
+                      return _notice(colors, 'Could not load your chats.');
+                    }
+                    if (!snapshot.hasData) {
+                      return const Center(child: CupertinoActivityIndicator());
+                    }
+                    final chats = _visible(snapshot.data!);
+                    if (chats.isEmpty) {
+                      return _notice(
+                          colors,
+                          _filter.isEmpty
+                              ? 'No chats yet. Tap the pencil to start one.'
+                              : 'No results for “$_filter”.');
+                    }
+                    return ListView.separated(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      itemCount: chats.length,
+                      separatorBuilder: (_, __) =>
+                          Divider(height: 1, indent: 88, color: colors.divider),
+                      itemBuilder: (_, i) => _tile(colors, chats[i]),
+                    );
+                  },
+                ),
               ),
             ),
           ],
@@ -470,13 +497,22 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _notice(AppColors colors, String text) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Text(text,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: colors.secondary, fontSize: 16)),
-        ),
+  /// Scrolls, so that swiping down works here too.
+  Widget _notice(AppColors colors, String text) => CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Text(text,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: colors.secondary, fontSize: 16)),
+              ),
+            ),
+          ),
+        ],
       );
 
   Widget _tile(AppColors colors, Conversation c) {
