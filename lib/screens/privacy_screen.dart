@@ -64,6 +64,43 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
     }
   }
 
+  late bool _showsFriends = !widget.service.me!.hidesFriends;
+
+  Future<void> _setShowsFriends(bool value) async {
+    setState(() => _showsFriends = value);
+    try {
+      await widget.service.setHidesFriends(!value);
+    } catch (_) {
+      if (mounted) setState(() => _showsFriends = !value);
+      _say('That did not go through. Please try again.');
+    }
+  }
+
+  Widget _switch(AppColors colors, String label, bool value,
+          ValueChanged<bool> onChanged) =>
+      MergeSemantics(
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
+          decoration: BoxDecoration(
+            color: colors.field,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(label,
+                    style: TextStyle(fontSize: 17, color: colors.text)),
+              ),
+              CupertinoSwitch(
+                value: value,
+                activeTrackColor: AppColors.accent,
+                onChanged: onChanged,
+              ),
+            ],
+          ),
+        ),
+      );
+
   Future<void> _unblock(String id, String name) async {
     try {
       await widget.service.unblock(id);
@@ -97,8 +134,7 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
         centerTitle: true,
         leading: IconButton(
           tooltip: 'Back',
-          icon: const Icon(CupertinoIcons.back,
-              color: AppColors.accent, size: 30),
+          icon: Icon(CupertinoIcons.back, color: AppColors.accent, size: 30),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text('Privacy and account',
@@ -109,30 +145,14 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
         children: [
           heading('Online and last seen'),
-          MergeSemantics(
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
-              decoration: BoxDecoration(
-                color: colors.field,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text('Share when I’m online',
-                        style: TextStyle(fontSize: 17, color: colors.text)),
-                  ),
-                  CupertinoSwitch(
-                    value: _shares,
-                    activeTrackColor: AppColors.accent,
-                    onChanged: _setShares,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          note('Only people you have messaged can see it. If you turn this '
+          _switch(colors, 'Share when I’m online', _shares, _setShares),
+          note(
+              'Only friends and people you have messaged can see it. If you turn this '
               'off, you won’t see when others are online either.'),
+          heading('Friends'),
+          _switch(colors, 'Let friends see my friends', _showsFriends,
+              _setShowsFriends),
+          note('Used for “friends in common” and quick add.'),
           heading('Blocked people'),
           ValueListenableBuilder<Map<String, String>>(
             valueListenable: widget.service.blocked,
@@ -266,8 +286,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
           centerTitle: true,
           leading: IconButton(
             tooltip: 'Back',
-            icon: const Icon(CupertinoIcons.back,
-                color: AppColors.accent, size: 30),
+            icon: Icon(CupertinoIcons.back, color: AppColors.accent, size: 30),
             onPressed: _busy ? null : () => Navigator.of(context).pop(),
           ),
           title: Text('Delete account',

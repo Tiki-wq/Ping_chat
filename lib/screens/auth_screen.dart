@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../services/chat_service.dart';
 import '../theme.dart';
+import '../widgets/menu.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key, required this.service});
@@ -72,17 +73,14 @@ class _AuthScreenState extends State<AuthScreen> {
     try {
       await widget.service.resetPassword(email);
       if (!mounted) return;
-      await showCupertinoDialog<void>(
-        context: context,
-        builder: (dialog) => CupertinoAlertDialog(
-          title: const Text('Check your email'),
-          content: Text('If $email has a Ping account, we sent a link to '
-              'choose a new password. Look in your spam folder too.'),
-          actions: [
-            CupertinoDialogAction(
-                onPressed: () => Navigator.pop(dialog),
-                child: const Text('OK')),
-          ],
+      await showPingSheet<void>(
+        context,
+        title: 'Check your email',
+        message: 'If $email has a Ping account, we sent a link to choose a '
+            'new password. Look in your spam folder too.',
+        builder: (sheet) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+          child: BigButton('OK', onTap: () => Navigator.pop(sheet)),
         ),
       );
     } on ChatException catch (e) {
