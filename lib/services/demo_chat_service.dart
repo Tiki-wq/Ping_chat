@@ -177,6 +177,12 @@ class DemoChatService implements ChatService {
   }
 
   @override
+  Future<void> refresh() async {
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    _notify();
+  }
+
+  @override
   Stream<List<Conversation>> conversations() =>
       _watch(() => _conversations.values.toList()
         ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)));

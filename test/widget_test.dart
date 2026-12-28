@@ -1,13 +1,26 @@
+import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ping_chat/call_config.dart';
 import 'package:ping_chat/main.dart';
 import 'package:ping_chat/models.dart';
 import 'package:ping_chat/services/demo_chat_service.dart';
+import 'package:ping_chat/services/live_streams.dart';
 import 'package:ping_chat/time_format.dart';
 import 'package:ping_chat/voice_codec.dart';
 import 'package:ping_chat/widgets/sticker_sheet.dart';
+
+class _CountingService extends DemoChatService {
+  int refreshes = 0;
+
+  @override
+  Future<void> refresh() {
+    refreshes++;
+    return super.refresh();
+  }
+}
 
 void main() {
   testWidgets('shows the chat list', (tester) async {
@@ -16,6 +29,64 @@ void main() {
     expect(find.text('Chats'), findsOneWidget);
     expect(find.text('Amina Bello'), findsOneWidget);
     expect(find.text('Project team'), findsOneWidget);
+  });
+
+  test('live updates start again after an error', () async {
+    final live = LiveStreams(firstWait: const Duration(milliseconds: 10));
+    final opened = <StreamController<int>>[];
+    final values = <int>[];
+    var errors = 0;
+    final sub = live.follow(() {
+      opened.add(StreamController<int>());
+      return opened.last.stream;
+    }).listen(values.add, onError: (Object _) => errors++);
+
+    opened.last.add(1);
+    await pumpEventQueue();
+    opened.last.addError('lost');
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(opened, hasLength(2));
+    opened.last.add(2);
+    await pumpEventQueue();
+    expect(values, [1, 2]);
+    expect(errors, 1);
+
+    await sub.cancel();
+    expect(opened.last.hasListener, isFalse);
+  });
+
+  test('refreshing does not wait for the next try', () async {
+    final live = LiveStreams(firstWait: const Duration(minutes: 5));
+    final opened = <StreamController<int>>[];
+    final sub = live.follow(() {
+      opened.add(StreamController<int>());
+      return opened.last.stream;
+    }).listen((_) {}, onError: (Object _) {});
+
+    live.restartStopped();
+    expect(opened, hasLength(1)); // Working ones are left alone.
+    opened.last.addError('lost');
+    await pumpEventQueue();
+    live.restartStopped();
+    expect(opened, hasLength(2));
+    await sub.cancel();
+  });
+
+  testWidgets('swiping down reloads chats and messages', (tester) async {
+    final service = _CountingService();
+    await tester.pumpWidget(PingApp(service: service));
+    await tester.pump();
+    await tester.fling(find.text('Amina Bello'), const Offset(0, 300), 1000);
+    await tester.pumpAndSettle();
+    expect(service.refreshes, 1);
+
+    await tester.tap(find.text('Yusuf Danladi'));
+    await tester.pumpAndSettle();
+    await tester.fling(
+        find.text('Did you see the match?'), const Offset(0, 300), 1000);
+    await tester.pumpAndSettle();
+    expect(service.refreshes, 2);
+    await tester.pumpWidget(const SizedBox());
   });
 
   test('a reaction can be added and removed', () async {
