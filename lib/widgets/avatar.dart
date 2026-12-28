@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../models.dart';
 import '../people.dart';
+import 'emoji_text.dart';
 
 class Avatar extends StatelessWidget {
   const Avatar({
@@ -96,7 +97,7 @@ class Avatar extends StatelessWidget {
       child: isGroup
           ? Icon(CupertinoIcons.person_2_fill,
               color: Colors.white, size: size * 0.48)
-          : Text(
+          : EmojiText(
               initials,
               textScaler: TextScaler.noScaling,
               style: TextStyle(

@@ -5,11 +5,15 @@ import 'package:crypto/crypto.dart';
 /// Phones on mobile data or strict Wi-Fi often can't reach each other
 /// directly. A relay (TURN) server passes the sound and video between them.
 ///
-/// Ping uses the free shared relay of the Open Relay project. For your own
-/// 20 GB a month, sign up at https://dashboard.metered.ca, add a TURN
-/// credential, and paste its username and password here.
-const relayUsername = '';
-const relayPassword = '';
+/// Without a relay of your own, Ping uses the free shared one of the Open
+/// Relay project, which is sometimes down. For your own, sign up at
+/// https://dashboard.metered.ca, add a TURN credential, and follow "Make calls
+/// reliable" in README.md. Keep the password out of Git.
+const relayUsername = String.fromEnvironment('RELAY_USERNAME');
+const relayPassword = String.fromEnvironment('RELAY_PASSWORD');
+
+/// True if this copy of Ping was built with its own relay.
+const hasOwnRelay = relayUsername != '' && relayPassword != '';
 
 const _ownHost = 'standard.relay.metered.ca';
 
@@ -18,11 +22,15 @@ const _sharedHost = 'staticauth.openrelay.metered.ca';
 const _sharedSecret = 'openrelayprojectsecret';
 
 /// The servers that help two devices find each other.
-List<Map<String, dynamic>> get iceServers {
-  final own = relayUsername.isNotEmpty && relayPassword.isNotEmpty;
+List<Map<String, dynamic>> get iceServers =>
+    iceServersFor(relayUsername, relayPassword);
+
+/// Uses the shared relay unless both the username and password are given.
+List<Map<String, dynamic>> iceServersFor(String username, String password) {
+  final own = username.isNotEmpty && password.isNotEmpty;
   final host = own ? _ownHost : _sharedHost;
   final login = own
-      ? (username: relayUsername, password: relayPassword)
+      ? (username: username, password: password)
       : sharedLogin(DateTime.now());
   return [
     {

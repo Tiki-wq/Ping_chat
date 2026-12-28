@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../models.dart';
 import '../theme.dart';
+import 'emoji_text.dart';
 
 const reactionChoices = ['❤️', '👍', '👎', '😂', '😮', '🙏'];
 
@@ -80,8 +81,8 @@ Future<void> showMessageActions(
                                 ? AppColors.accent
                                 : Colors.transparent,
                           ),
-                          child:
-                              Text(emoji, style: const TextStyle(fontSize: 26)),
+                          child: EmojiText(emoji,
+                              style: const TextStyle(fontSize: 26)),
                         ),
                       ),
                   ],

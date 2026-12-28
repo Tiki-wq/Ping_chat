@@ -5,6 +5,7 @@ import '../chat_themes.dart';
 import '../models.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
+import '../widgets/emoji_text.dart';
 import '../time_format.dart';
 import '../widgets/message_bubble.dart';
 
@@ -161,7 +162,7 @@ class _SearchScreenState extends State<SearchScreen> {
             Row(
               children: [
                 Expanded(
-                  child: Text(_name(message.senderId),
+                  child: EmojiText(_name(message.senderId),
                       style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
@@ -190,8 +191,12 @@ class _SearchScreenState extends State<SearchScreen> {
         plain.copyWith(color: AppColors.accent, fontWeight: FontWeight.w700);
     // Lower-casing changes the length of a few rare letters.
     final low = text.toLowerCase();
-    if (low.length != text.length) return TextSpan(text: text, style: plain);
-    final spans = <TextSpan>[];
+    if (low.length != text.length) {
+      return TextSpan(style: plain, children: emojiSpans(text, 16));
+    }
+    final spans = <InlineSpan>[];
+    TextSpan part(String text, TextStyle style) =>
+        TextSpan(style: style, children: emojiSpans(text, 16));
     final first = low.indexOf(q);
     var at = 0;
     if (first > 70) {
@@ -203,12 +208,11 @@ class _SearchScreenState extends State<SearchScreen> {
       final next = low.indexOf(q, at);
       if (next < 0) break;
       spans
-        ..add(TextSpan(text: text.substring(at, next), style: plain))
-        ..add(
-            TextSpan(text: text.substring(next, next + q.length), style: bold));
+        ..add(part(text.substring(at, next), plain))
+        ..add(part(text.substring(next, next + q.length), bold));
       at = next + q.length;
     }
-    spans.add(TextSpan(text: text.substring(at), style: plain));
+    spans.add(part(text.substring(at), plain));
     return TextSpan(children: spans);
   }
 }
@@ -282,7 +286,7 @@ class _AroundMessage extends StatelessWidget {
     if (message.isNotice) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 8),
-        child: Text('$name ${message.text}',
+        child: EmojiText('$name ${message.text}',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 13, color: colors.secondary)),
       );
@@ -296,7 +300,7 @@ class _AroundMessage extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 2),
-            child: Text('$name, ${clock(message.sentAt)}',
+            child: EmojiText('$name, ${clock(message.sentAt)}',
                 style: TextStyle(fontSize: 12, color: colors.secondary)),
           ),
           ConstrainedBox(

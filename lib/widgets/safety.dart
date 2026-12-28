@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../models.dart';
 import '../services/chat_service.dart';
+import 'emoji_text.dart';
 
 const _reasons = [
   'Spam or scam',
@@ -22,8 +23,8 @@ Future<bool> confirm(
   final sure = await showCupertinoDialog<bool>(
     context: context,
     builder: (dialog) => CupertinoAlertDialog(
-      title: Text(title),
-      content: Text(text),
+      title: EmojiText(title),
+      content: EmojiText(text),
       actions: [
         CupertinoDialogAction(
             onPressed: () => Navigator.pop(dialog, false),
@@ -51,7 +52,8 @@ Future<void> askToBlock(
   if (!sure) return;
   try {
     await service.block(user);
-    messenger.showSnackBar(SnackBar(content: Text('${user.name} is blocked.')));
+    messenger
+        .showSnackBar(SnackBar(content: EmojiText('${user.name} is blocked.')));
   } catch (_) {
     messenger.showSnackBar(const SnackBar(
         content: Text('Could not block them. Please try again.')));
@@ -70,8 +72,8 @@ Future<void> askToReport(
   final reason = await showCupertinoModalPopup<String>(
     context: context,
     builder: (sheet) => CupertinoActionSheet(
-      title: Text('Report ${user.name}'),
-      message: Text(message == null
+      title: EmojiText('Report ${user.name}'),
+      message: EmojiText(message == null
           ? 'The Ping team will see your report. ${user.name} won’t be told.'
           : 'The Ping team will see your report and this message. '
               '${user.name} won’t be told.'),
