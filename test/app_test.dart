@@ -1,12 +1,16 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ping_chat/appearance.dart';
 import 'package:ping_chat/chat_themes.dart';
 import 'package:ping_chat/drafts.dart';
 import 'package:ping_chat/main.dart';
 import 'package:ping_chat/models.dart';
+import 'package:ping_chat/screens/auth_screen.dart';
+import 'package:ping_chat/screens/friends_screen.dart';
 import 'package:ping_chat/screens/profile_screen.dart';
 import 'package:ping_chat/services/chat_service.dart';
 import 'package:ping_chat/services/demo_chat_service.dart';
@@ -82,13 +86,21 @@ void main() {
   testWidgets('accepts a request and asks somebody else', (tester) async {
     final service = await open(tester);
     await tab(tester, 'Friends');
-    expect(find.text('Added you  1'), findsOneWidget);
-    expect(find.text('Friends with Amina and Yusuf'), findsOneWidget);
+    expect(find.text('Friend requests  1'), findsOneWidget);
+    // Sade knows both of your friends. Friends are not listed here.
+    expect(find.text('2+ mutual friends'), findsOneWidget);
+    Finder inTab(String name) => find.descendant(
+        of: find.byType(FriendsScreen), matching: find.text(name));
+    expect(inTab('Amina Bello'), findsNothing);
+    expect(tester.getTopLeft(find.text('Friend requests  1')).dy,
+        lessThan(tester.getTopLeft(find.text('Quick add')).dy));
 
     await tester.tap(find.text('Accept'));
     await tester.pumpAndSettle();
     expect(service.friends.value.ids, contains('chioma'));
     expect(find.text('My friends  3'), findsOneWidget);
+    expect(find.textContaining('No requests right now'), findsOneWidget);
+    expect(inTab('Chioma Okafor'), findsNothing);
 
     await tester.ensureVisible(find.text('Add').first);
     await tester.tap(find.text('Add').first);
@@ -252,6 +264,128 @@ void main() {
     expect(mutualLabel(['Amina', 'Yusuf'], 2), 'Friends with Amina and Yusuf');
     expect(
         mutualLabel(['Amina', 'Yusuf'], 4), 'Friends with Amina and 3 others');
-    expect(mutualLabel([], 2), '2 friends in common');
+    expect(mutualLabel([], 2), '2+ mutual friends');
+    expect([1, 2, 4, 5, 9, 10, 14, 15, 23, 100].map(mutualCount), [
+      '1 mutual friend',
+      for (final n in [2, 2, 5, 5, 10, 10, 15, 20, 100]) '$n+ mutual friends',
+    ]);
+  });
+
+  test('a streak grows once a day, when both wrote', () {
+    var s = const Streak().after('a', 'b', 10)!;
+    expect(s.count, 0);
+    s = s.after('b', 'a', 10)!;
+    expect((s.count, s.day), (1, 10));
+    expect(s.after('a', 'b', 10), isNull);
+    s = s.after('b', 'a', 11)!;
+    expect(s.countOn(11), 1);
+    s = s.after('a', 'b', 11)!;
+    expect(s.countOn(12), 2);
+    // A missed day starts it again.
+    expect(s.countOn(13), 0);
+    s = s.after('a', 'b', 13)!.after('b', 'a', 13)!;
+    expect(s.countOn(13), 1);
+  });
+
+  testWidgets('follows somebody back and lists the people', (tester) async {
+    final service = await open(tester);
+    await tab(tester, 'Friends');
+    expect(find.text('New followers'), findsOneWidget);
+    await tester.ensureVisible(find.text('Follow back'));
+    await tester.tap(find.text('Follow back'));
+    await tester.pumpAndSettle();
+    expect(service.follows.value.following, {'amina', 'tunde'});
+    expect(find.text('New followers'), findsNothing);
+    await tab(tester, 'Me');
+    await tester.tap(find.text('Following'));
+    await tester.pumpAndSettle();
+    expect(find.text('Amina Bello'), findsOneWidget);
+    await tester.tap(find.text('Following').last);
+    await tester.pumpAndSettle();
+    expect(service.follows.value.following, hasLength(1));
+    await close(tester);
+  });
+
+  testWidgets('sign-up offers a profile picture', (tester) async {
+    usePhone(tester, const Size(320, 568));
+    await tester
+        .pumpWidget(MaterialApp(home: AuthScreen(service: DemoChatService())));
+    await tester.ensureVisible(find.text('Create a new account'));
+    await tester.tap(find.text('Create a new account'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Add a profile picture'));
+    await tester.tap(find.text('Add a profile picture'));
+    await tester.pumpAndSettle();
+    expect(find.text('Take photo'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('mutual friends are readable on a small phone', (tester) async {
+    usePhone(tester, const Size(320, 568));
+    await open(tester);
+    await tab(tester, 'Friends');
+    final label = tester.renderObject<RenderParagraph>(find.descendant(
+        of: find.text('2+ mutual friends'), matching: find.byType(RichText)));
+    expect(label.didExceedMaxLines, isFalse);
+    expect(tester.takeException(), isNull);
+    await close(tester);
+  });
+
+  testWidgets('arrows in the settings line up on the right', (tester) async {
+    usePhone(tester, const Size(400, 800));
+    await open(tester);
+    await tab(tester, 'Me');
+    final arrows = {
+      for (final e in find.byIcon(CupertinoIcons.chevron_right).evaluate())
+        tester.getTopRight(find.byWidget(e.widget)).dx.round(),
+    };
+    expect(arrows, hasLength(1));
+    await close(tester);
+  });
+
+  testWidgets('blocking ends following both ways', (tester) async {
+    final service = DemoChatService();
+    await service.follow('tunde');
+    await service.block(const AppUser(id: 'tunde', name: 'T', username: 't'));
+    expect(service.follows.value.following, {'amina'});
+    expect(service.follows.value.followers, isEmpty);
+  });
+
+  testWidgets('sends a poll and votes in it', (tester) async {
+    final service = await open(tester);
+    await tester.tap(find.text('Project team'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Add a photo or poll'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Poll'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Ask a question'), 'Where do we meet?');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Answer 1'), 'Office');
+    await tester.enterText(find.widgetWithText(TextField, 'Answer 2'), 'Café');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send poll'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Café'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(find.text('1 vote'), findsOneWidget);
+    final all = await latestOf(tester, service, 'group_project');
+    expect(all.firstWhere((m) => m.poll != null).votes, {'me': 1});
+    expect(tester.takeException(), isNull);
+    await close(tester);
+  });
+
+  testWidgets('a note shows above your photo', (tester) async {
+    await open(tester);
+    expect(find.text('Who has a speaker? 🔊'), findsOneWidget);
+    await tester.tap(find.text('Add a note'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'Out for lunch');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Out for lunch'), findsOneWidget);
+    await close(tester);
   });
 }

@@ -57,6 +57,22 @@ abstract class ChatService {
   Future<void> dropRequest(String userId);
   Future<void> removeFriend(String userId);
 
+  // Followers. Anyone can follow anyone who did not block them.
+
+  ValueListenable<Follows> get follows;
+  Future<void> follow(String userId);
+  Future<void> unfollow(String userId);
+  Future<void> removeFollower(String userId);
+
+  /// How many people follow somebody, and how many they follow.
+  Future<(int followers, int following)> followCounts(String userId);
+
+  /// Some of the people who follow somebody, or who they follow.
+  Future<List<String>> followList(String userId, {required bool followers});
+
+  /// Shows a few words above your photo for a day. Empty takes them away.
+  Future<void> setNote(String note);
+
   /// Friends you have in common with somebody, by user id.
   Future<List<String>> mutualsWith(String userId);
 
@@ -122,6 +138,9 @@ abstract class ChatService {
 
   /// Pass null to remove your reaction.
   Future<void> react(String conversationId, Message message, String? emoji);
+
+  /// Pass null to take back your vote.
+  Future<void> vote(String conversationId, Message message, int? option);
   Future<void> unsend(
     String conversationId,
     Message message, {
