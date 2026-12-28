@@ -111,9 +111,10 @@ class SettingsRow extends StatelessWidget {
                             color: danger ? AppColors.danger : colors.text)),
                   ),
                   if (value != null)
-                    Flexible(
+                    Expanded(
                       child: EmojiText(value!,
                           maxLines: 1,
+                          textAlign: TextAlign.end,
                           overflow: TextOverflow.ellipsis,
                           style:
                               TextStyle(fontSize: 15, color: colors.secondary)),

@@ -16,6 +16,7 @@ const chunks = (list, size) =>
 /** The same words the chat list uses. */
 export function preview(message) {
   if (message.expiresAt) return 'Disappearing message';
+  if (message.poll) return `📊 ${message.poll.question}`;
   if (message.text) return message.text;
   if (message.image) return 'Photo';
   if (message.sticker) return 'Sticker';
