@@ -6,15 +6,15 @@ import '../models.dart';
 import '../people.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
-import '../widgets/menu.dart';
 import '../widgets/motion.dart';
 import '../widgets/person_tile.dart';
 import '../widgets/pull_to_refresh.dart';
-import '../widgets/safety.dart';
+import 'people_screen.dart';
 import 'profile_screen.dart';
 import 'dart:async';
 
-/// Requests, your friends, and people you may know.
+/// Friend requests, new followers, and people you may know. Those who are
+/// your friends already have their own page.
 class FriendsScreen extends StatefulWidget {
   const FriendsScreen({super.key, required this.service, required this.chats});
 
@@ -138,31 +138,6 @@ class _FriendsScreenState extends State<FriendsScreen> {
     }
   }
 
-  Future<void> _friendMenu(AppUser user) async {
-    final choice = await showPingMenu<String>(
-      context,
-      title: user.name,
-      items: const [
-        MenuItem('profile', 'View profile', CupertinoIcons.person_crop_circle),
-        MenuItem('message', 'Message', CupertinoIcons.chat_bubble),
-        MenuItem('remove', 'Remove friend', CupertinoIcons.person_badge_minus,
-            danger: true),
-        MenuItem('block', 'Block', CupertinoIcons.hand_raised, danger: true),
-      ],
-    );
-    if (!mounted) return;
-    switch (choice) {
-      case 'profile':
-        openProfile(context, _service, user);
-      case 'message':
-        await openChatWith(context, _service, user);
-      case 'remove':
-        await _try(() => _service.removeFriend(user.id));
-      case 'block':
-        await askToBlock(context, _service, user);
-    }
-  }
-
   AppUser _user(String id) =>
       People.instance.find(id) ?? AppUser(id: id, name: '…', username: '');
 
@@ -185,12 +160,20 @@ class _FriendsScreenState extends State<FriendsScreen> {
                             fontWeight: FontWeight.w800,
                             color: colors.text)),
                   ),
+                  ListenableBuilder(
+                    listenable: _service.friends,
+                    builder: (context, _) => PillButton(
+                        'My friends  ${_service.friends.value.ids.length}',
+                        quiet: true,
+                        onTap: () => openPeople(context, _service, _service.me!,
+                            PeopleList.friends)),
+                  ),
                   IconButton(
                     tooltip: 'Copy my invite link',
                     onPressed: () =>
                         copyProfileLink(context, _service.me?.username ?? ''),
-                    icon: Icon(CupertinoIcons.link,
-                        color: iconTint(colors), size: 25),
+                    icon:
+                        Icon(CupertinoIcons.link, color: colors.tint, size: 25),
                   ),
                 ],
               ),
@@ -208,8 +191,12 @@ class _FriendsScreenState extends State<FriendsScreen> {
               child: PullToRefresh(
                 onRefresh: _reload,
                 child: ListenableBuilder(
-                  listenable: Listenable.merge(
-                      [_service.friends, People.instance, _service.blocked]),
+                  listenable: Listenable.merge([
+                    _service.friends,
+                    _service.follows,
+                    People.instance,
+                    _service.blocked,
+                  ]),
                   builder: (context, _) =>
                       _query.isEmpty ? _lists(colors) : _found(colors),
                 ),
@@ -248,11 +235,24 @@ class _FriendsScreenState extends State<FriendsScreen> {
 
   Widget _lists(AppColors colors) {
     final friends = _service.friends.value;
-    final mine = [for (final id in friends.ids) _user(id)]
-      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    final incoming = [
+      for (final id in friends.incoming)
+        if (!_service.blocked.value.containsKey(id)) id,
+    ];
+    final follows = _service.follows.value;
+    // People who started following you this week. The rest are in the list.
+    final newFollowers = [
+      for (final MapEntry(:key, :value) in follows.followers.entries)
+        if (!follows.following.contains(key) &&
+            !friends.ids.contains(key) &&
+            !_service.blocked.value.containsKey(key) &&
+            DateTime.now().difference(value) < const Duration(days: 7))
+          key,
+    ].take(5).toList();
     final quick = [
       for (final s in _quickAdd ?? const <Suggestion>[])
         if (!_hidden.contains(s.user.id) &&
+            !newFollowers.contains(s.user.id) &&
             !_service.blocked.value.containsKey(s.user.id) &&
             // Stays for a moment as "Requested".
             const {FriendState.none, FriendState.asked}
@@ -267,49 +267,40 @@ class _FriendsScreenState extends State<FriendsScreen> {
         if (friends.isRefused)
           _note(colors,
               'Friends are not switched on yet. The new Firestore rules need to be published first.'),
-        if (friends.incoming.isNotEmpty) ...[
-          _heading(colors, 'Added you', friends.incoming.length),
-          for (final id in friends.incoming)
+        _heading(colors, 'Friend requests',
+            incoming.isEmpty ? null : incoming.length),
+        if (incoming.isEmpty)
+          _note(colors, 'No requests right now. New ones show up here.'),
+        for (final id in incoming)
+          FadeSlideIn(
+            key: ValueKey('in $id'),
+            index: row++,
+            child: PersonTile(
+              id: id,
+              name: _user(id).name,
+              detail: '@${_user(id).username}',
+              onTap: () => openProfile(context, _service, _user(id)),
+              trailing: [
+                FriendButton(service: _service, user: _user(id)),
+                _dismiss(colors, 'Turn down',
+                    () => _try(() => _service.dropRequest(id))),
+              ],
+            ),
+          ),
+        if (newFollowers.isNotEmpty) ...[
+          _heading(colors, 'New followers', null),
+          for (final id in newFollowers)
             FadeSlideIn(
-              key: ValueKey('in $id'),
+              key: ValueKey('follower $id'),
               index: row++,
               child: PersonTile(
                 id: id,
                 name: _user(id).name,
-                detail: '@${_user(id).username}',
+                detail: 'Started following you',
                 onTap: () => openProfile(context, _service, _user(id)),
                 trailing: [
-                  FriendButton(service: _service, user: _user(id)),
-                  _dismiss(colors, 'Turn down',
-                      () => _try(() => _service.dropRequest(id))),
-                ],
-              ),
-            ),
-        ],
-        if (mine.isNotEmpty) ...[
-          _heading(colors, 'My friends', mine.length),
-          for (final user in mine)
-            FadeSlideIn(
-              key: ValueKey('friend ${user.id}'),
-              index: row++,
-              child: PersonTile(
-                id: user.id,
-                name: user.name,
-                detail: user.bio.isEmpty ? '@${user.username}' : user.bio,
-                onTap: () => openProfile(context, _service, user),
-                trailing: [
-                  IconButton(
-                    tooltip: 'Message ${user.name}',
-                    onPressed: () => openChatWith(context, _service, user),
-                    icon: Icon(CupertinoIcons.chat_bubble_fill,
-                        color: iconTint(colors), size: 22),
-                  ),
-                  IconButton(
-                    tooltip: 'More',
-                    onPressed: () => _friendMenu(user),
-                    icon: Icon(CupertinoIcons.ellipsis,
-                        color: colors.secondary, size: 21),
-                  ),
+                  FollowButton(service: _service, user: _user(id)),
+                  const SizedBox(width: 8),
                 ],
               ),
             ),
@@ -330,14 +321,8 @@ class _FriendsScreenState extends State<FriendsScreen> {
             child: PersonTile(
               id: s.user.id,
               name: s.user.name,
-              detail: s.mutuals.isEmpty
-                  ? s.reason
-                  : mutualLabel(
-                      [
-                        for (final id in s.mutuals)
-                          People.instance.find(id)?.name.split(' ').first,
-                      ].nonNulls.toList(),
-                      s.mutuals.length),
+              detail:
+                  s.mutuals.isEmpty ? s.reason : mutualCount(s.mutuals.length),
               onTap: () => openProfile(context, _service, s.user),
               trailing: [
                 FriendButton(service: _service, user: s.user),

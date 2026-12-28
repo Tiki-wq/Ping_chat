@@ -25,6 +25,7 @@ import 'call_screen.dart';
 import 'chat_screen.dart';
 import 'group_call_screen.dart';
 import 'new_chat_screen.dart';
+import 'profile_screen.dart';
 import 'story_screens.dart';
 
 /// Which chats the list shows.
@@ -119,6 +120,13 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
   Future<void> _reload() {
     _storyPeople = null; // Follows the stories again too.
     _watchStories(_chats);
+    // Their notes and photos may have changed.
+    for (final id in {
+      ...widget.service.friends.value.ids,
+      ...widget.service.follows.value.following,
+    }.take(60)) {
+      People.instance.refresh(id).ignore();
+    }
     return widget.service.refresh();
   }
 
@@ -262,6 +270,24 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     }
     // A friend you have not chatted with yet.
     return People.instance.find(userId)?.name ?? 'Someone';
+  }
+
+  Future<void> _editNote() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final text = await askForText(context,
+        title: 'Your note',
+        value: _me.noteNow,
+        maxLength: 60,
+        message: 'A few words above your photo. Anyone on Ping can see it, '
+            'and it goes away after a day.');
+    if (text == null || text.trim() == _me.noteNow) return;
+    try {
+      await widget.service.setNote(text.trim());
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text('Could not save your note. Please try again.')));
+    }
+    _redraw();
   }
 
   void _newStory() {
@@ -483,6 +509,16 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                 nameOf: _nameOf,
                 onAdd: _newStory,
                 onOpen: _openStory,
+                people: {
+                  ...widget.service.friends.value.ids,
+                  ...widget.service.follows.value.following,
+                }.difference(widget.service.blocked.value.keys.toSet()),
+                onNote: _editNote,
+                onProfile: (id) => openProfile(
+                    context,
+                    widget.service,
+                    People.instance.find(id) ??
+                        AppUser(id: id, name: _nameOf(id), username: '')),
               ),
             if (_filter.isEmpty) _chips(colors),
             Expanded(
@@ -641,6 +677,17 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                                 color: colors.text)),
                       ),
                       const SizedBox(width: 8),
+                      if (c.streakNow > 0)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: Semantics(
+                            label: '${c.streakNow} day streak',
+                            excludeSemantics: true,
+                            child: EmojiText('🔥${c.streakNow}',
+                                style: TextStyle(
+                                    fontSize: 13.5, color: colors.text)),
+                          ),
+                        ),
                       if (c.mutedBy.contains(_me.id))
                         Padding(
                           padding: const EdgeInsets.only(right: 5),

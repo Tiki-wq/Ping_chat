@@ -41,8 +41,12 @@ class _ForwardScreenState extends State<ForwardScreen> {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _sending = true);
     final m = widget.message;
-    final draft =
-        Draft(text: m.text, image: m.image, sticker: m.sticker, gif: m.gif);
+    final draft = Draft(
+        text: m.text,
+        image: m.image,
+        sticker: m.sticker,
+        gif: m.gif,
+        poll: m.poll);
     final chats = _chosen.values.toList();
     await Future.wait([
       for (final chat in chats)

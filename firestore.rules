@@ -101,7 +101,13 @@ service cloud.firestore {
       // Your own name, bio and photo. The username can't be changed.
       allow update: if signedIn() && uid() == userId
         && request.resource.data.diff(resource.data).affectedKeys()
-           .hasOnly(['name', 'bio', 'photo', 'hidesSeen', 'hidesFriends', 'banner'])
+           .hasOnly(['name', 'bio', 'photo', 'hidesSeen', 'hidesFriends', 'banner',
+                     'note', 'noteAt'])
+        && request.resource.data.get('note', '') is string
+        && request.resource.data.get('note', '').size() <= 160
+        && (request.resource.data.get('noteAt', null) == resource.data.get('noteAt', null)
+            || !('noteAt' in request.resource.data)
+            || request.resource.data.noteAt == request.time)
         && request.resource.data.get('hidesSeen', false) is bool
         && request.resource.data.get('hidesFriends', false) is bool
         && request.resource.data.get('banner', 0) is int
@@ -161,6 +167,22 @@ service cloud.firestore {
         && requestId == uid() + '_' + request.resource.data.to
         && exists(/databases/$(db)/documents/users/$(request.resource.data.to))
         && !areFriends(uid(), request.resource.data.to)
+        && !hasBlocked(request.resource.data.to, uid())
+        && !hasBlocked(uid(), request.resource.data.to);
+      allow delete: if signedIn()
+        && (uid() == resource.data.from || uid() == resource.data.to);
+    }
+
+    // Who follows whom. Nobody has to accept, but both can end it.
+    match /follows/{followId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['from', 'to', 'at'])
+        && request.resource.data.from == uid()
+        && request.resource.data.to != uid()
+        && request.resource.data.at == request.time
+        && followId == uid() + '_' + request.resource.data.to
+        && exists(/databases/$(db)/documents/users/$(request.resource.data.to))
         && !hasBlocked(request.resource.data.to, uid())
         && !hasBlocked(uid(), request.resource.data.to);
       allow delete: if signedIn()
@@ -258,13 +280,18 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys()
            .hasOnly(['lastText', 'lastSenderId', 'updatedAt', 'unread', 'lastRead', 'typing',
                     'spoke', 'theme', 'vanishAfter', 'groupCall', 'names', 'pinned',
-                    'muted', 'archived']
+                    'muted', 'archived', 'streak']
                    .concat(resource.data.isGroup ? ['title', 'photoAt'] : []))
         && request.resource.data.get('pinned', {}).diff(resource.data.get('pinned', {}))
            .affectedKeys().hasOnly([uid()])
         && request.resource.data.get('muted', {}).diff(resource.data.get('muted', {}))
            .affectedKeys().hasOnly([uid()])
         && request.resource.data.get('archived', {}).diff(resource.data.get('archived', {}))
+           .affectedKeys().hasOnly([uid()])
+        && request.resource.data.get('streak', {}).get('count', 0) is int
+        && request.resource.data.get('streak', {}).get('day', 0) is int
+        && request.resource.data.get('streak', {}).get('days', {})
+           .diff(resource.data.get('streak', {}).get('days', {}))
            .affectedKeys().hasOnly([uid()])
         && request.resource.data.title.size() <= 60
         && request.resource.data.lastText is string
@@ -371,7 +398,17 @@ service cloud.firestore {
         allow create: if isMember() && isOpen()
           && request.resource.data.keys().hasOnly(['senderId', 'text', 'sentAt',
                'reactions', 'unsent', 'notice', 'image', 'sticker', 'gif',
-               'voice', 'replyText', 'replySenderId', 'expiresAt'])
+               'voice', 'replyText', 'replySenderId', 'expiresAt', 'poll', 'votes'])
+          && request.resource.data.get('votes', {}).size() == 0
+          && (!('poll' in request.resource.data)
+              || (request.resource.data.poll.keys().hasOnly(['question', 'options'])
+                  && request.resource.data.poll.question is string
+                  && request.resource.data.poll.question.size() <= 300
+                  && request.resource.data.poll.options is list
+                  && request.resource.data.poll.options.size() >= 2
+                  && request.resource.data.poll.options.size() <= 6
+                  // Only works for words, so nothing else gets in.
+                  && request.resource.data.poll.options.join('').size() <= 800))
           && request.resource.data.senderId == uid()
           && request.resource.data.sentAt == request.time
           && request.resource.data.text is string
@@ -400,6 +437,18 @@ service cloud.firestore {
           && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 4000;
 
+        // Vote in a poll, for yourself only.
+        allow update: if isMember()
+          && resource.data.unsent == false
+          && 'poll' in resource.data
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes'])
+          && request.resource.data.votes.diff(resource.data.votes)
+             .affectedKeys().hasOnly([uid()])
+          && (!(uid() in request.resource.data.votes)
+              || (request.resource.data.votes[uid()] is int
+                  && request.resource.data.votes[uid()] >= 0
+                  && request.resource.data.votes[uid()] < resource.data.poll.options.size()));
+
         // Either change only your own reaction, or unsend your own message.
         allow update: if isMember() && (
           (resource.data.unsent == false
@@ -412,7 +461,7 @@ service cloud.firestore {
             && request.resource.data.text == ''
             && request.resource.data.reactions.size() == 0
             && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['unsent', 'text', 'image', 'sticker', 'gif', 'voice', 'replyText', 'replySenderId', 'reactions']))
+               .hasOnly(['unsent', 'text', 'image', 'sticker', 'gif', 'voice', 'poll', 'votes', 'replyText', 'replySenderId', 'reactions']))
         );
 
         // The sound of a voice message, saved beside it.

@@ -80,8 +80,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ChatsScreen(service: widget.service, chats: _chats),
       FriendsScreen(service: widget.service, chats: _chats),
       CallsScreen(service: widget.service),
-      MeScreen(
-          service: widget.service, chats: _chats, onFriends: () => _open(1)),
+      MeScreen(service: widget.service),
     ];
     final still = MediaQuery.disableAnimationsOf(context);
     final body = Stack(

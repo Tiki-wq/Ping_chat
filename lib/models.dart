@@ -10,6 +10,8 @@ class AppUser {
     this.hidesSeen = false,
     this.hidesFriends = false,
     this.banner = 0,
+    this.note = '',
+    this.noteAt,
   });
 
   final String id;
@@ -27,15 +29,39 @@ class AppUser {
   /// Which colours are behind the photo on your profile.
   final int banner;
 
-  AppUser copyWith({bool? hidesSeen, bool? hidesFriends}) => AppUser(
+  /// A few words that show above their photo for a day.
+  final String note;
+  final DateTime? noteAt;
+
+  static const noteLasts = Duration(hours: 24);
+
+  /// The note, or nothing once a day has passed.
+  String get noteNow {
+    final at = noteAt;
+    return at != null && DateTime.now().difference(at) < noteLasts ? note : '';
+  }
+
+  AppUser copyWith({
+    bool? hidesSeen,
+    bool? hidesFriends,
+    String? name,
+    String? bio,
+    Uint8List? Function()? photo,
+    int? banner,
+    String? note,
+    DateTime? noteAt,
+  }) =>
+      AppUser(
         id: id,
-        name: name,
+        name: name ?? this.name,
         username: username,
-        bio: bio,
-        photo: photo,
+        bio: bio ?? this.bio,
+        photo: photo == null ? this.photo : photo(),
+        note: note ?? this.note,
+        noteAt: noteAt ?? this.noteAt,
         hidesSeen: hidesSeen ?? this.hidesSeen,
         hidesFriends: hidesFriends ?? this.hidesFriends,
-        banner: banner,
+        banner: banner ?? this.banner,
       );
 }
 
@@ -92,6 +118,64 @@ class Friends {
           : sent.contains(userId)
               ? FriendState.asked
               : FriendState.none;
+}
+
+/// Who follows you and who you follow. Unlike being friends, nobody has to
+/// accept it.
+class Follows {
+  const Follows({
+    this.following = const {},
+    this.followers = const {},
+    this.isRefused = false,
+  });
+
+  final Set<String> following;
+
+  /// When each person started following you, newest first.
+  final Map<String, DateTime> followers;
+
+  /// True if the database rules don't know about followers yet.
+  final bool isRefused;
+}
+
+/// Days in a row that two people both wrote to each other.
+class Streak {
+  const Streak({this.count = 0, this.day = 0, this.days = const {}});
+
+  final int count;
+
+  /// The last day that counted. Days are numbered, and the same everywhere.
+  final int day;
+
+  /// The last day each person wrote.
+  final Map<String, int> days;
+
+  static int get today =>
+      DateTime.now().millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
+
+  /// How long it is now. Over if yesterday was missed.
+  int countOn(int today) => day >= today - 1 ? count : 0;
+
+  /// The streak once you have written today, or null if nothing changes.
+  Streak? after(String myId, String otherId, int today) {
+    final both = days[otherId] == today;
+    if (days[myId] == today && (!both || day == today)) return null;
+    return Streak(
+      count: both && day != today ? countOn(today) + 1 : count,
+      day: both ? today : day,
+      days: {...days, myId: today},
+    );
+  }
+}
+
+/// A question with a few answers to choose from.
+class Poll {
+  const Poll({required this.question, required this.options});
+
+  static const maxOptions = 6;
+
+  final String question;
+  final List<String> options;
 }
 
 enum FriendState { none, asked, askedMe, friends }
@@ -168,6 +252,7 @@ class Conversation {
     this.pinnedBy = const {},
     this.mutedBy = const {},
     this.archivedBy = const {},
+    this.streak,
   });
 
   final String id;
@@ -203,6 +288,13 @@ class Conversation {
   /// People who want no sounds or alerts from this chat.
   final Set<String> mutedBy;
   final Set<String> archivedBy;
+  final Streak? streak;
+
+  /// Shown from the second day.
+  int get streakNow {
+    final count = isGroup ? 0 : streak?.countOn(Streak.today) ?? 0;
+    return count < 2 ? 0 : count;
+  }
 
   /// Groups made before admins existed use the first member.
   String get adminId => admin ?? (members.isEmpty ? '' : members.first);
@@ -247,6 +339,7 @@ class Conversation {
     Set<String>? pinnedBy,
     Set<String>? mutedBy,
     Set<String>? archivedBy,
+    Streak? streak,
   }) {
     return Conversation(
       id: id,
@@ -269,6 +362,7 @@ class Conversation {
       themeId: themeId ?? this.themeId,
       vanishAfter: vanishAfter == null ? this.vanishAfter : vanishAfter(),
       call: call,
+      streak: streak ?? this.streak,
     );
   }
 }
@@ -311,6 +405,7 @@ class Draft {
     this.gif,
     this.voice,
     this.replyTo,
+    this.poll,
     this.isNotice = false,
   });
 
@@ -323,6 +418,7 @@ class Draft {
   final Gif? gif;
   final VoiceRecording? voice;
   final Message? replyTo;
+  final Poll? poll;
   final bool isNotice;
 
   String get preview => previewOf(
@@ -330,7 +426,8 @@ class Draft {
       hasImage: image != null,
       hasSticker: sticker != null,
       hasGif: gif != null,
-      hasVoice: voice != null);
+      hasVoice: voice != null,
+      poll: poll);
 }
 
 String previewOf({
@@ -339,7 +436,9 @@ String previewOf({
   required bool hasSticker,
   required bool hasGif,
   required bool hasVoice,
+  Poll? poll,
 }) {
+  if (poll != null) return '📊 ${poll.question}';
   if (text.isNotEmpty) return text;
   if (hasImage) return 'Photo';
   if (hasSticker) return 'Sticker';
@@ -360,6 +459,8 @@ class Message {
     this.replyText,
     this.replySenderId,
     this.reactions = const {},
+    this.poll,
+    this.votes = const {},
     this.isNotice = false,
     this.isEdited = false,
     this.unsent = false,
@@ -382,6 +483,10 @@ class Message {
 
   /// One emoji per person, by user id.
   final Map<String, String> reactions;
+  final Poll? poll;
+
+  /// Which answer each person chose, by user id.
+  final Map<String, int> votes;
   final bool isNotice;
   final bool isEdited;
   final bool unsent;
@@ -410,7 +515,11 @@ class Message {
           hasImage: image != null,
           hasSticker: sticker != null,
           hasGif: gif != null,
-          hasVoice: voice != null);
+          hasVoice: voice != null,
+          poll: poll);
+
+  Message withVotes(Map<String, int> value) =>
+      _with(text: text, reactions: reactions, isEdited: isEdited, votes: value);
 
   Message withReactions(Map<String, String> value) =>
       _with(text: text, reactions: value, isEdited: isEdited);
@@ -422,6 +531,7 @@ class Message {
     required String text,
     required Map<String, String> reactions,
     required bool isEdited,
+    Map<String, int>? votes,
   }) =>
       Message(
         id: id,
@@ -435,6 +545,8 @@ class Message {
         replyText: replyText,
         replySenderId: replySenderId,
         reactions: reactions,
+        poll: poll,
+        votes: votes ?? this.votes,
         isNotice: isNotice,
         isEdited: isEdited,
         unsent: unsent,

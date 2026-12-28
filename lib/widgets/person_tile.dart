@@ -42,7 +42,7 @@ class PersonTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   EmojiText(name,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                           fontSize: 17,
@@ -50,7 +50,7 @@ class PersonTile extends StatelessWidget {
                           color: colors.text)),
                   const SizedBox(height: 1),
                   EmojiText(detail,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 14, color: colors.secondary)),
                 ],
@@ -170,4 +170,62 @@ class _FriendButtonState extends State<FriendButton> {
       },
     );
   }
+}
+
+/// Follow, Follow back or Following, whichever is right for this person.
+class FollowButton extends StatefulWidget {
+  const FollowButton(
+      {super.key,
+      required this.service,
+      required this.user,
+      this.quiet = false});
+
+  final ChatService service;
+  final AppUser user;
+
+  /// Grey, beside a button that matters more.
+  final bool quiet;
+
+  @override
+  State<FollowButton> createState() => _FollowButtonState();
+}
+
+class _FollowButtonState extends State<FollowButton> {
+  bool _busy = false;
+
+  Future<void> _tap(bool isFollowing) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final id = widget.user.id;
+    setState(() => _busy = true);
+    try {
+      await (isFollowing
+          ? widget.service.unfollow(id)
+          : widget.service.follow(id));
+    } catch (_) {
+      messenger
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(
+            content: Text(widget.service.follows.value.isRefused
+                ? 'Followers are not switched on yet. Publish the new '
+                    'Firestore rules.'
+                : 'That did not go through. Please try again.')));
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Follows>(
+        valueListenable: widget.service.follows,
+        builder: (_, follows, __) {
+          final isFollowing = follows.following.contains(widget.user.id);
+          return PillButton(
+              isFollowing
+                  ? 'Following'
+                  : follows.followers.containsKey(widget.user.id)
+                      ? 'Follow back'
+                      : 'Follow',
+              quiet: isFollowing || widget.quiet,
+              onTap: _busy ? null : () => _tap(isFollowing));
+        },
+      );
 }

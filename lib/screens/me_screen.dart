@@ -10,9 +10,11 @@ import '../sounds.dart';
 import '../theme.dart';
 import '../widgets/menu.dart';
 import '../widgets/person_tile.dart';
+import '../widgets/photo_picker.dart';
 import '../widgets/settings_list.dart';
 import 'appearance_screen.dart';
 import 'edit_profile_screen.dart';
+import 'people_screen.dart';
 import 'privacy_screen.dart';
 import 'profile_screen.dart';
 
@@ -21,13 +23,9 @@ class MeScreen extends StatefulWidget {
   const MeScreen({
     super.key,
     required this.service,
-    required this.chats,
-    required this.onFriends,
   });
 
   final ChatService service;
-  final ValueNotifier<List<Conversation>> chats;
-  final VoidCallback onFriends;
 
   @override
   State<MeScreen> createState() => _MeScreenState();
@@ -41,6 +39,29 @@ class _MeScreenState extends State<MeScreen> {
   Future<void> _push(Widget screen, {bool full = false}) async {
     await Navigator.of(context).push(CupertinoPageRoute<void>(
         fullscreenDialog: full, builder: (_) => screen));
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _changePhoto() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final picked = await pickSmallPhoto(context, hasPhoto: _me.photo != null);
+    if (picked == null) return;
+    try {
+      await widget.service.updateProfile(
+          name: _me.name,
+          bio: _me.bio,
+          photo: picked.bytes,
+          banner: _me.banner);
+      messenger.showSnackBar(SnackBar(
+          content: Text(picked.bytes == null
+              ? 'Photo removed.'
+              : 'Your new profile picture is saved.')));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(
+          content: Text(e is ChatException
+              ? e.message
+              : 'Could not save your photo. Please try again.')));
+    }
     if (mounted) setState(() {});
   }
 
@@ -67,15 +88,17 @@ class _MeScreenState extends State<MeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
     return Scaffold(
       body: ListView(
         padding: const EdgeInsets.only(bottom: 28),
         children: [
           ProfileTop(
             user: _me,
-            onPhoto: () =>
-                _push(EditProfileScreen(service: widget.service), full: true),
+            onPhoto: _changePhoto,
+            photoLabel: _me.photo == null
+                ? 'Add a profile picture'
+                : 'Change your profile picture',
+            canChange: true,
           ),
           const SizedBox(height: 16),
           Wrap(
@@ -95,19 +118,22 @@ class _MeScreenState extends State<MeScreen> {
           ),
           const SizedBox(height: 16),
           ListenableBuilder(
-            listenable:
-                Listenable.merge([widget.service.friends, widget.chats]),
+            listenable: Listenable.merge(
+                [widget.service.friends, widget.service.follows]),
             builder: (context, _) {
-              final chats = widget.chats.value;
+              final follows = widget.service.follows.value;
+              void open(PeopleList list) =>
+                  openPeople(context, widget.service, _me, list);
               return Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  _count(colors, widget.service.friends.value.ids.length,
-                      'Friends', widget.onFriends),
-                  _count(colors, chats.where((c) => !c.isGroup).length, 'Chats',
-                      null),
-                  _count(colors, chats.where((c) => c.isGroup).length, 'Groups',
-                      null),
+                  ProfileCount(
+                      widget.service.friends.value.ids.length, 'Friends',
+                      onTap: () => open(PeopleList.friends)),
+                  ProfileCount(follows.followers.length, 'Followers',
+                      onTap: () => open(PeopleList.followers)),
+                  ProfileCount(follows.following.length, 'Following',
+                      onTap: () => open(PeopleList.following)),
                 ],
               );
             },
@@ -166,29 +192,4 @@ class _MeScreenState extends State<MeScreen> {
       ),
     );
   }
-
-  Widget _count(
-          AppColors colors, int count, String label, VoidCallback? onTap) =>
-      Flexible(
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: onTap,
-          child: MergeSemantics(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
-              child: Column(
-                children: [
-                  Text('$count',
-                      style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                          color: colors.text)),
-                  Text(label,
-                      style: TextStyle(fontSize: 14, color: colors.secondary)),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
 }

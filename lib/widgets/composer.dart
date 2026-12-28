@@ -12,7 +12,8 @@ import '../services/voice_recorder.dart';
 import '../theme.dart';
 import 'emoji_text.dart';
 import '../voice_player.dart';
-import 'photo_picker.dart';
+import 'menu.dart';
+import 'poll.dart';
 import 'sticker_sheet.dart';
 import 'voice_bubble.dart';
 
@@ -149,9 +150,21 @@ class _ComposerState extends State<Composer> {
     }
   }
 
-  Future<void> _choosePhoto() async {
-    final source = await choosePhotoSource(context);
-    if (source != null && mounted) await _pick(source);
+  Future<void> _attach() async {
+    final choice = await showPingMenu<String>(context, items: const [
+      MenuItem('camera', 'Take photo', CupertinoIcons.camera),
+      MenuItem(
+          'gallery', 'Choose from library', CupertinoIcons.photo_on_rectangle),
+      MenuItem('poll', 'Poll', CupertinoIcons.chart_bar_alt_fill),
+    ]);
+    if (choice == null || !mounted) return;
+    if (choice != 'poll') {
+      await _pick(
+          choice == 'camera' ? ImageSource.camera : ImageSource.gallery);
+      return;
+    }
+    final poll = await askForPoll(context);
+    if (poll != null && mounted) widget.onSend(Draft(poll: poll));
   }
 
   void _send() {
@@ -280,9 +293,9 @@ class _ComposerState extends State<Composer> {
               children: [
                 if (_voice == _Voice.off && widget.editing == null)
                   IconButton(
-                    tooltip: 'Add a photo',
-                    onPressed: _choosePhoto,
-                    icon: Icon(CupertinoIcons.camera_fill,
+                    tooltip: 'Add a photo or poll',
+                    onPressed: _attach,
+                    icon: Icon(CupertinoIcons.plus_circle_fill,
                         color: colors.secondary),
                   ),
                 Expanded(
