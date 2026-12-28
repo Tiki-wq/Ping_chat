@@ -8,6 +8,8 @@ import '../services/chat_service.dart';
 import '../theme.dart';
 import '../widgets/emoji_text.dart';
 import '../widgets/avatar.dart';
+import '../widgets/banner.dart';
+import '../widgets/motion.dart';
 import '../widgets/photo_picker.dart';
 
 /// Where you change your photo, name and bio.
@@ -25,12 +27,14 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   late final _name = EmojiTextController(text: _me.name);
   late final _bio = EmojiTextController(text: _me.bio);
   late Uint8List? _photo = _me.photo;
+  late int _banner = _me.banner;
   bool _saving = false;
 
   bool get _changed =>
       _name.text.trim() != _me.name ||
       _bio.text.trim() != _me.bio ||
-      _photo != _me.photo;
+      _photo != _me.photo ||
+      _banner != _me.banner;
 
   bool get _canSave => !_saving && _changed && _name.text.trim().isNotEmpty;
 
@@ -60,6 +64,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         name: _name.text.trim(),
         bio: _bio.text.trim(),
         photo: _photo,
+        banner: _banner,
       );
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
@@ -116,7 +121,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     ),
                     const SizedBox(height: 10),
                     Text(_photo == null ? 'Add photo' : 'Change photo',
-                        style: const TextStyle(
+                        style: TextStyle(
                             color: AppColors.accent,
                             fontSize: 16,
                             fontWeight: FontWeight.w600)),
@@ -124,6 +129,37 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 ),
               ),
             ),
+          ),
+          _label(colors, 'Banner'),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (var i = 0; i < profileBanners.length; i++)
+                Pressable(
+                  label: 'Banner ${i + 1}',
+                  selected: i == _banner,
+                  onTap: () => setState(() => _banner = i),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    width: 72,
+                    height: 46,
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(15),
+                      border: Border.all(
+                          color: i == _banner
+                              ? AppColors.accent
+                              : Colors.transparent,
+                          width: 2.5),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: ProfileBanner(i),
+                    ),
+                  ),
+                ),
+            ],
           ),
           _label(colors, 'Name'),
           _field(colors, _name, 'Your name', 40, TextCapitalization.words),

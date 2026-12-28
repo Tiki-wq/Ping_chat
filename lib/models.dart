@@ -8,6 +8,8 @@ class AppUser {
     this.bio = '',
     this.photo,
     this.hidesSeen = false,
+    this.hidesFriends = false,
+    this.banner = 0,
   });
 
   final String id;
@@ -19,13 +21,21 @@ class AppUser {
   /// True if they don't share when they were last online.
   final bool hidesSeen;
 
-  AppUser copyWith({bool? hidesSeen}) => AppUser(
+  /// True if friends can't see who else you are friends with.
+  final bool hidesFriends;
+
+  /// Which colours are behind the photo on your profile.
+  final int banner;
+
+  AppUser copyWith({bool? hidesSeen, bool? hidesFriends}) => AppUser(
         id: id,
         name: name,
         username: username,
         bio: bio,
         photo: photo,
         hidesSeen: hidesSeen ?? this.hidesSeen,
+        hidesFriends: hidesFriends ?? this.hidesFriends,
+        banner: banner,
       );
 }
 
@@ -44,10 +54,73 @@ class Presence {
 
 /// Someone to suggest for a new chat, and why.
 class Suggestion {
-  const Suggestion(this.user, this.reason);
+  const Suggestion(this.user, this.reason, {this.mutuals = const []});
+
+  /// Friends you both have.
+  final List<String> mutuals;
 
   final AppUser user;
   final String reason;
+}
+
+/// Your friends, and the requests that are waiting for an answer.
+class Friends {
+  const Friends({
+    this.ids = const {},
+    this.incoming = const {},
+    this.sent = const {},
+    this.isReady = false,
+    this.isRefused = false,
+  });
+
+  final Set<String> ids;
+
+  /// People who asked you, newest first.
+  final Set<String> incoming;
+
+  /// People you asked.
+  final Set<String> sent;
+  final bool isReady;
+
+  /// True if the database rules don't know about friends yet.
+  final bool isRefused;
+
+  FriendState stateOf(String userId) => ids.contains(userId)
+      ? FriendState.friends
+      : incoming.contains(userId)
+          ? FriendState.askedMe
+          : sent.contains(userId)
+              ? FriendState.asked
+              : FriendState.none;
+}
+
+enum FriendState { none, asked, askedMe, friends }
+
+/// A call from the past, for the Calls tab.
+class PastCall {
+  const PastCall({
+    required this.id,
+    required this.otherId,
+    required this.wasMine,
+    required this.video,
+    required this.status,
+    required this.at,
+    this.name = '',
+  });
+
+  final String id;
+  final String otherId;
+
+  /// True if you called them.
+  final bool wasMine;
+  final bool video;
+  final String status;
+  final DateTime at;
+
+  /// Their name back then, if it was saved.
+  final String name;
+
+  bool get isMissed => !wasMine && status == 'missed';
 }
 
 /// A call going on in a group. It is saved on the conversation, so everyone
@@ -93,6 +166,8 @@ class Conversation {
     this.admin,
     this.photoAt,
     this.pinnedBy = const {},
+    this.mutedBy = const {},
+    this.archivedBy = const {},
   });
 
   final String id;
@@ -124,6 +199,10 @@ class Conversation {
   /// Changes when the group gets a new photo. Null if it has none.
   final int? photoAt;
   final Set<String> pinnedBy;
+
+  /// People who want no sounds or alerts from this chat.
+  final Set<String> mutedBy;
+  final Set<String> archivedBy;
 
   /// Groups made before admins existed use the first member.
   String get adminId => admin ?? (members.isEmpty ? '' : members.first);
@@ -166,6 +245,8 @@ class Conversation {
     String? admin,
     int? Function()? photoAt,
     Set<String>? pinnedBy,
+    Set<String>? mutedBy,
+    Set<String>? archivedBy,
   }) {
     return Conversation(
       id: id,
@@ -176,6 +257,8 @@ class Conversation {
       admin: admin ?? this.admin,
       photoAt: photoAt == null ? this.photoAt : photoAt(),
       pinnedBy: pinnedBy ?? this.pinnedBy,
+      mutedBy: mutedBy ?? this.mutedBy,
+      archivedBy: archivedBy ?? this.archivedBy,
       lastText: lastText ?? this.lastText,
       lastSenderId: lastSenderId ?? this.lastSenderId,
       updatedAt: updatedAt ?? this.updatedAt,

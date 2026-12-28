@@ -11,6 +11,7 @@ import '../services/voice_recorder.dart';
 import '../theme.dart';
 import 'emoji_text.dart';
 import '../voice_player.dart';
+import 'photo_picker.dart';
 import 'sticker_sheet.dart';
 import 'voice_bubble.dart';
 
@@ -127,25 +128,7 @@ class _ComposerState extends State<Composer> {
   }
 
   Future<void> _choosePhoto() async {
-    final source = await showCupertinoModalPopup<ImageSource>(
-      context: context,
-      builder: (sheet) => CupertinoActionSheet(
-        actions: [
-          CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(sheet, ImageSource.camera),
-            child: const Text('Take photo'),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(sheet, ImageSource.gallery),
-            child: const Text('Choose from library'),
-          ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(sheet),
-          child: const Text('Cancel'),
-        ),
-      ),
-    );
+    final source = await choosePhotoSource(context);
     if (source != null && mounted) await _pick(source);
   }
 
@@ -464,7 +447,7 @@ class _ComposerState extends State<Composer> {
           child: Container(
             width: 34,
             height: 34,
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: AppColors.accent,
               shape: BoxShape.circle,
             ),
