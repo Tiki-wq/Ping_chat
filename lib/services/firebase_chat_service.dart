@@ -1,0 +1,949 @@
+import 'dart:async';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
+
+import '../models.dart';
+import '../people.dart';
+import 'call_service.dart';
+import 'chat_service.dart';
+import 'group_call_service.dart';
+
+/// Data layout in Firestore:
+///   users/{uid}                          name, username
+///   usernames/{username}                 uid  (keeps usernames unique)
+///   conversations/{id}                   members, names, last message, unread
+///   conversations/{id}/messages/{id}     the messages
+///   .../messages/{id}/media/voice{n}     the sound of a voice message
+///   users/{uid}/stories/{id}            stories, with photo and views below
+class FirebaseChatService implements ChatService {
+  final _auth = FirebaseAuth.instance;
+  final _db = FirebaseFirestore.instance;
+  final _authChanges = StreamController<AppUser?>.broadcast();
+
+  AppUser? _me;
+
+  String get _uid => _me!.id;
+
+  CollectionReference<Map<String, dynamic>> get _conversations =>
+      _db.collection('conversations');
+
+  @override
+  bool get isDemo => false;
+
+  CallService? _calls;
+
+  @override
+  CallService? get calls {
+    final user = _me;
+    if (user == null) return null;
+    if (_calls?.me.id != user.id) _calls = CallService(user);
+    return _calls?..me = user;
+  }
+
+  @override
+  GroupCallService? get groupCalls {
+    final user = _me;
+    return user == null ? null : GroupCallService(user);
+  }
+
+  @override
+  AppUser? get me => _me;
+
+  @override
+  Stream<AppUser?> get authChanges => _authChanges.stream;
+
+  void _setMe(AppUser? user) {
+    _me = user;
+    _startPeople();
+    _authChanges.add(user);
+  }
+
+  void _startPeople() {
+    People.instance.start(loadUser, loadGroupPhoto);
+    _blocksSub?.cancel();
+    _blocksSub = null;
+    blocked.value = const {};
+    final user = _me;
+    if (user == null) return;
+    People.instance.put(user);
+    _blocksSub = _blocks.snapshots().listen((s) {
+      blocked.value = {
+        for (final doc in s.docs)
+          doc.id: doc.data()['name'] as String? ?? 'Someone',
+      };
+    }, onError: (Object _) {});
+  }
+
+  /// Call once at startup, so people stay signed in between launches.
+  Future<void> restoreSession() async {
+    final user = await _auth.authStateChanges().first;
+    if (user == null) return;
+    try {
+      _me = await loadUser(user.uid);
+      _startPeople();
+    } catch (_) {
+      _me = null; // Falls back to the sign-in screen.
+    }
+  }
+
+  @override
+  Future<AppUser?> loadUser(String uid) async {
+    final doc = await _db.collection('users').doc(uid).get();
+    final data = doc.data();
+    return data == null ? null : _userFrom(uid, data);
+  }
+
+  AppUser _userFrom(String id, Map<String, dynamic> data) => AppUser(
+        id: id,
+        name: data['name'] as String? ?? '',
+        username: data['username'] as String? ?? '',
+        bio: data['bio'] as String? ?? '',
+        photo: (data['photo'] as Blob?)?.bytes,
+        hidesSeen: data['hidesSeen'] as bool? ?? false,
+      );
+
+  @override
+  Future<void> updateProfile({
+    required String name,
+    required String bio,
+    required Uint8List? photo,
+  }) async {
+    final me = _me!;
+    try {
+      await _db.collection('users').doc(me.id).update({
+        'name': name,
+        'bio': bio,
+        'photo': photo == null ? FieldValue.delete() : Blob(photo),
+      });
+    } on FirebaseException catch (e) {
+      throw ChatException(e.code == 'permission-denied'
+          ? 'Firebase refused the change. Publish the new Firestore rules.'
+          : 'Could not save your profile. Check your connection.');
+    }
+    // Same person, so the screens stay as they are and only redraw.
+    _me = AppUser(
+        id: me.id,
+        name: name,
+        username: me.username,
+        bio: bio,
+        photo: photo,
+        hidesSeen: me.hidesSeen);
+    _calls?.me = _me!;
+    People.instance.put(_me!);
+    _authChanges.add(_me);
+    if (name != me.name) await _renameInChats(name);
+  }
+
+  /// Every chat keeps a copy of its members' names.
+  Future<void> _renameInChats(String name) async {
+    final chats =
+        await _conversations.where('members', arrayContains: _uid).get();
+    await Future.wait([
+      for (final chat in chats.docs)
+        chat.reference.update({'names.$_uid': name}).catchError((Object _) {}),
+    ]);
+  }
+
+  @override
+  Future<void> signUp({
+    required String name,
+    required String username,
+    required String email,
+    required String password,
+  }) async {
+    final User user;
+    try {
+      final result = await _auth.createUserWithEmailAndPassword(
+          email: email, password: password);
+      user = result.user!;
+    } on FirebaseAuthException catch (e) {
+      throw ChatException(_authMessage(e));
+    }
+    try {
+      // Both documents are saved together or not at all. The security rules
+      // refuse the save if somebody already owns the username.
+      final batch = _db.batch();
+      batch.set(_db.collection('usernames').doc(username), {'uid': user.uid});
+      batch.set(_db.collection('users').doc(user.uid),
+          {'name': name, 'username': username});
+      await batch.commit();
+    } on FirebaseException catch (e) {
+      await user.delete();
+      throw ChatException(e.code == 'permission-denied'
+          ? 'That username is taken. Try another one.'
+          : 'Could not create your account. Please try again.');
+    }
+    _setMe(AppUser(id: user.uid, name: name, username: username));
+  }
+
+  @override
+  Future<void> signIn({required String email, required String password}) async {
+    try {
+      final result = await _auth.signInWithEmailAndPassword(
+          email: email, password: password);
+      final profile = await loadUser(result.user!.uid);
+      if (profile == null) {
+        await _auth.signOut();
+        throw const ChatException('This account has no profile.');
+      }
+      _setMe(profile);
+    } on FirebaseAuthException catch (e) {
+      throw ChatException(_authMessage(e));
+    } on FirebaseException {
+      throw const ChatException('Could not load your profile. Try again.');
+    }
+  }
+
+  @override
+  Future<void> signOut() async {
+    try {
+      await setOnline(false);
+    } catch (_) {}
+    _setMe(null);
+    await _auth.signOut();
+  }
+
+  @override
+  Future<void> resetPassword(String email) async {
+    try {
+      await _auth.sendPasswordResetEmail(email: email);
+    } on FirebaseAuthException catch (e) {
+      // Never says whether an email has an account.
+      if (e.code != 'user-not-found') throw ChatException(_authMessage(e));
+    }
+  }
+
+  @override
+  Future<void> deleteAccount(String password) async {
+    final user = _auth.currentUser!;
+    final me = _me!;
+    try {
+      await user.reauthenticateWithCredential(
+          EmailAuthProvider.credential(email: user.email!, password: password));
+    } on FirebaseAuthException catch (e) {
+      throw ChatException(
+          e.code == 'invalid-credential' || e.code == 'wrong-password'
+              ? 'That password is not right.'
+              : _authMessage(e));
+    }
+    try {
+      final chats =
+          await _conversations.where('members', arrayContains: me.id).get();
+      for (final doc in chats.docs) {
+        final chat = _conversationFrom(doc.id, doc.data());
+        await doc.reference.update({'names.${me.id}': 'Deleted account'});
+        if (chat.isGroup) await leaveGroup(chat);
+      }
+      final stories = await _storiesOf(me.id).get();
+      for (final doc in stories.docs) {
+        await deleteStory(_storyFrom(me.id, doc.id, doc.data()));
+      }
+      for (final doc in (await _blocks.get()).docs) {
+        await doc.reference.delete();
+      }
+      final batch = _db.batch();
+      batch.delete(_db.collection('presence').doc(me.id));
+      batch.delete(_db.collection('usernames').doc(me.username));
+      batch.delete(_db.collection('users').doc(me.id));
+      await batch.commit();
+      await user.delete();
+    } on FirebaseException catch (_) {
+      throw const ChatException(
+          'Your account was not fully deleted. Please try again.');
+    }
+    _setMe(null);
+    await _auth.signOut();
+  }
+
+  // ------------------------------------------------- blocking and reporting
+
+  @override
+  final ValueNotifier<Map<String, String>> blocked = ValueNotifier(const {});
+  StreamSubscription<Object?>? _blocksSub;
+
+  CollectionReference<Map<String, dynamic>> get _blocks =>
+      _db.collection('users').doc(_uid).collection('blocks');
+
+  @override
+  Future<void> block(AppUser user) => _blocks
+      .doc(user.id)
+      .set({'name': user.name, 'at': FieldValue.serverTimestamp()});
+
+  @override
+  Future<void> unblock(String userId) => _blocks.doc(userId).delete();
+
+  @override
+  Future<void> report({
+    required String userId,
+    required String reason,
+    String conversationId = '',
+    Message? message,
+  }) =>
+      _db.collection('reports').add({
+        'from': _uid,
+        'about': userId,
+        'reason': reason,
+        'conversationId': conversationId,
+        'messageId': message?.id ?? '',
+        'messageText': _short(message?.preview ?? ''),
+        'at': FieldValue.serverTimestamp(),
+      });
+
+  // ---------------------------------------------------------- online status
+
+  @override
+  Future<void> setOnline(bool online) async {
+    final me = _me;
+    if (me == null || me.hidesSeen) return;
+    await _db
+        .collection('presence')
+        .doc(me.id)
+        .set({'open': online, 'at': FieldValue.serverTimestamp()});
+  }
+
+  @override
+  Future<void> setHidesSeen(bool hides) async {
+    final me = _me!;
+    await _db.collection('users').doc(me.id).update({'hidesSeen': hides});
+    if (hides) await _db.collection('presence').doc(me.id).delete();
+    _me = me.copyWith(hidesSeen: hides);
+    if (!hides) await setOnline(true);
+  }
+
+  @override
+  Stream<Presence?> presence(String userId) =>
+      _db.collection('presence').doc(userId).snapshots().map((doc) {
+        final d = doc.data();
+        return d == null
+            ? null
+            : Presence(isOpen: d['open'] == true, at: _time(d['at']));
+      });
+
+  String _authMessage(FirebaseAuthException e) {
+    switch (e.code) {
+      case 'email-already-in-use':
+        return 'An account already uses that email.';
+      case 'invalid-email':
+        return 'That email address is not valid.';
+      case 'weak-password':
+        return 'Choose a stronger password.';
+      case 'user-not-found':
+      case 'wrong-password':
+      case 'invalid-credential':
+        return 'Wrong email or password.';
+      case 'network-request-failed':
+        return 'No internet connection.';
+      case 'too-many-requests':
+        return 'Too many attempts. Wait a little and try again.';
+      case 'operation-not-allowed':
+        return 'Turn on Email/Password sign-in in the Firebase console.';
+      default:
+        return e.message ?? 'Something went wrong. Please try again.';
+    }
+  }
+
+  // A server time is null for a moment on the phone that wrote it.
+  DateTime _time(Object? value) =>
+      value is Timestamp ? value.toDate() : DateTime.now();
+
+  Map<String, DateTime> _times(Object? value) => {
+        for (final e in (value as Map? ?? const {}).entries)
+          e.key as String: _time(e.value),
+      };
+
+  Conversation _conversationFrom(String id, Map<String, dynamic> d) {
+    return Conversation(
+      id: id,
+      members: List<String>.from(d['members'] as List),
+      names: Map<String, String>.from(d['names'] as Map),
+      isGroup: d['isGroup'] as bool? ?? false,
+      title: d['title'] as String? ?? '',
+      lastText: d['lastText'] as String? ?? '',
+      lastSenderId: d['lastSenderId'] as String? ?? '',
+      updatedAt: _time(d['updatedAt']),
+      unread: {
+        for (final e in (d['unread'] as Map? ?? const {}).entries)
+          e.key as String: (e.value as num).toInt(),
+      },
+      lastRead: _times(d['lastRead']),
+      typing: _times(d['typing']),
+      spoke: {...(d['spoke'] as Map? ?? const {}).keys.cast<String>()},
+      themeId: d['theme'] as String? ?? '',
+      vanishAfter: d['vanishAfter'] is num
+          ? Duration(seconds: (d['vanishAfter'] as num).toInt())
+          : null,
+      call: _callFrom(d['groupCall']),
+      admin: d['admin'] as String?,
+      photoAt: (d['photoAt'] as num?)?.toInt(),
+      pinnedBy: {...(d['pinned'] as Map? ?? const {}).keys.cast<String>()},
+    );
+  }
+
+  GroupCallInfo? _callFrom(Object? value) {
+    if (value is! Map) return null;
+    return GroupCallInfo(
+      id: value['id'] as String? ?? '',
+      startedBy: value['by'] as String? ?? '',
+      video: value['video'] as bool? ?? false,
+      startedAt: _time(value['startedAt']),
+      aliveAt: _time(value['aliveAt']),
+    );
+  }
+
+  Gif? _gifFrom(Object? value) {
+    if (value is! Map) return null;
+    double size(String key) =>
+        ((value[key] as num?)?.toDouble() ?? 200).clamp(40, 1000).toDouble();
+    return Gif(
+        url: value['url'] as String? ?? '',
+        width: size('width'),
+        height: size('height'));
+  }
+
+  VoiceNote? _voiceFrom(Object? value) {
+    if (value is! Map) return null;
+    return VoiceNote(
+      length: Duration(milliseconds: (value['ms'] as num?)?.toInt() ?? 0),
+      bars: [
+        for (final bar in value['bars'] as List? ?? const [])
+          (bar as num).toInt(),
+      ],
+      parts: (value['parts'] as num?)?.toInt() ?? 1,
+    );
+  }
+
+  Message _messageFrom(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final d = doc.data()!;
+    return Message(
+      id: doc.id,
+      senderId: d['senderId'] as String,
+      sentAt: _time(d['sentAt']),
+      text: d['text'] as String? ?? '',
+      image: (d['image'] as Blob?)?.bytes,
+      sticker: d['sticker'] as String?,
+      gif: _gifFrom(d['gif']),
+      voice: _voiceFrom(d['voice']),
+      replyText: d['replyText'] as String?,
+      replySenderId: d['replySenderId'] as String?,
+      reactions: Map<String, String>.from(d['reactions'] as Map? ?? const {}),
+      isNotice: d['notice'] as bool? ?? false,
+      isEdited: d['edited'] as bool? ?? false,
+      unsent: d['unsent'] as bool? ?? false,
+      expiresAt: (d['expiresAt'] as Timestamp?)?.toDate(),
+      pending: doc.metadata.hasPendingWrites,
+    );
+  }
+
+  @override
+  Stream<List<Conversation>> conversations() => _conversations
+      .where('members', arrayContains: _uid)
+      .snapshots()
+      .map((s) => s.docs.map((d) => _conversationFrom(d.id, d.data())).toList()
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)));
+
+  @override
+  Stream<Conversation?> conversation(String id) =>
+      _conversations.doc(id).snapshots().map((doc) {
+        final data = doc.data();
+        return data == null ? null : _conversationFrom(doc.id, data);
+      });
+
+  @override
+  Stream<List<Message>> messages(String conversationId, {required int limit}) =>
+      _conversations
+          .doc(conversationId)
+          .collection('messages')
+          .orderBy('sentAt', descending: true)
+          .limit(limit)
+          .snapshots(includeMetadataChanges: true)
+          .map((s) => s.docs.map(_messageFrom).toList());
+
+  @override
+  Future<List<AppUser>> searchUsers(String query) async {
+    final q = query.trim().toLowerCase().replaceFirst('@', '');
+    if (q.isEmpty) return [];
+    final result = await _db
+        .collection('users')
+        .where('username', isGreaterThanOrEqualTo: q)
+        .where('username', isLessThan: '$q\uf8ff')
+        .limit(20)
+        .get();
+    return result.docs
+        .where((d) => d.id != _uid)
+        .map((d) => _userFrom(d.id, d.data()))
+        .toList()
+      ..forEach(People.instance.put)
+      ..removeWhere((u) => blocked.value.containsKey(u.id));
+  }
+
+  @override
+  Future<List<Suggestion>> suggestedPeople(List<Conversation> mine) async {
+    const wanted = 12;
+    bool isNew(String id) =>
+        id != _uid &&
+        !blocked.value.containsKey(id) &&
+        !mine.any((c) => c.isChatWith(id));
+
+    // First, people from your groups.
+    final groupIds = {
+      for (final c in mine)
+        if (c.isGroup) ...c.members.where(isNew),
+    }.take(wanted);
+    final groupDocs = await Future.wait(
+        groupIds.map((id) => _db.collection('users').doc(id).get()));
+    final found = <String, Suggestion>{
+      for (final doc in groupDocs)
+        if (doc.data() != null)
+          doc.id:
+              Suggestion(_userFrom(doc.id, doc.data()!), 'In a group with you'),
+    };
+
+    // Then other people. Starting from a random id gives everyone a fair
+    // chance of being suggested, without reading the whole user list.
+    void addAll(QuerySnapshot<Map<String, dynamic>> result) {
+      for (final doc in result.docs) {
+        if (found.length < wanted && isNew(doc.id)) {
+          found.putIfAbsent(doc.id,
+              () => Suggestion(_userFrom(doc.id, doc.data()), 'On Ping'));
+        }
+      }
+    }
+
+    const letters =
+        'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    final random = Random();
+    final start =
+        List.generate(4, (_) => letters[random.nextInt(letters.length)]).join();
+    final byId = _db.collection('users').orderBy(FieldPath.documentId);
+    if (found.length < wanted) {
+      addAll(await byId.startAt([start]).limit(24).get());
+    }
+    if (found.length < wanted) addAll(await byId.limit(24).get());
+    for (final s in found.values) {
+      People.instance.put(s.user);
+    }
+    return found.values.toList();
+  }
+
+  @override
+  Future<String> openConversation(List<AppUser> others,
+      {String title = ''}) async {
+    final isGroup = others.length > 1;
+    final members = [_uid, ...others.map((u) => u.id)]..sort();
+    // Two people always share one fixed id, so they can't get two chats.
+    final ref =
+        isGroup ? _conversations.doc() : _conversations.doc(members.join('_'));
+    if (!isGroup && (await ref.get()).exists) return ref.id;
+    await ref.set({
+      'members': members,
+      'names': {_uid: _me!.name, for (final u in others) u.id: u.name},
+      'isGroup': isGroup,
+      'title': title,
+      if (isGroup) 'admin': _uid,
+      'lastText': '',
+      'lastSenderId': '',
+      'updatedAt': FieldValue.serverTimestamp(),
+      'unread': <String, int>{},
+      'lastRead': <String, Object>{},
+      'typing': <String, Object>{},
+    });
+    return ref.id;
+  }
+
+  /// Firestore documents can't be larger than 1 MB.
+  static const _pieceSize = 600 * 1024;
+
+  @override
+  Future<void> sendMessage(Conversation conversation, Draft draft) {
+    final ref = _conversations.doc(conversation.id);
+    final message = ref.collection('messages').doc();
+    final batch = _db.batch();
+    final replyTo = draft.replyTo;
+    final gif = draft.gif;
+    final voice = draft.voice;
+    final vanish = conversation.vanishAfter;
+    final pieces = voice == null
+        ? const <Uint8List>[]
+        : [
+            for (var i = 0; i < voice.sound.length; i += _pieceSize)
+              voice.sound.sublist(i, min(i + _pieceSize, voice.sound.length)),
+          ];
+
+    batch.set(message, {
+      'senderId': _uid,
+      'text': draft.text,
+      'sentAt': FieldValue.serverTimestamp(),
+      'reactions': <String, String>{},
+      'unsent': false,
+      if (draft.isNotice) 'notice': true,
+      if (draft.image != null) 'image': Blob(draft.image!),
+      if (draft.sticker != null) 'sticker': draft.sticker,
+      if (gif != null)
+        'gif': {'url': gif.url, 'width': gif.width, 'height': gif.height},
+      if (voice != null)
+        'voice': {
+          'ms': voice.note.length.inMilliseconds,
+          'bars': voice.note.bars,
+          'parts': pieces.length,
+        },
+      if (replyTo != null) 'replyText': _short(replyTo.preview),
+      if (replyTo != null) 'replySenderId': replyTo.senderId,
+      if (vanish != null)
+        'expiresAt': Timestamp.fromDate(DateTime.now().add(vanish)),
+    });
+    for (var i = 0; i < pieces.length; i++) {
+      batch.set(message.collection('media').doc('voice$i'),
+          {'bytes': Blob(pieces[i])});
+    }
+    batch.update(ref, {
+      // The chat list would otherwise keep showing a message that is gone.
+      'lastText': vanish != null && !draft.isNotice
+          ? 'Disappearing message'
+          : _short(draft.preview),
+      'lastSenderId': _uid,
+      'updatedAt': FieldValue.serverTimestamp(),
+      'typing.$_uid': FieldValue.delete(),
+      if (!draft.isNotice) 'spoke.$_uid': true,
+      for (final id in conversation.othersThan(_uid))
+        'unread.$id': FieldValue.increment(1),
+    });
+    return batch.commit();
+  }
+
+  @override
+  Future<Uint8List> loadVoice(String conversationId, Message message) async {
+    final media = _conversations
+        .doc(conversationId)
+        .collection('messages')
+        .doc(message.id)
+        .collection('media');
+    final docs = await Future.wait([
+      for (var i = 0; i < message.voice!.parts; i++) media.doc('voice$i').get(),
+    ]);
+    final sound = BytesBuilder();
+    for (final doc in docs) {
+      sound.add((doc.data()!['bytes'] as Blob).bytes);
+    }
+    return sound.toBytes();
+  }
+
+  @override
+  Future<void> setTheme(String conversationId, String themeId) =>
+      _conversations.doc(conversationId).update({'theme': themeId});
+
+  @override
+  Future<void> setVanishAfter(String conversationId, Duration? value) =>
+      _conversations.doc(conversationId).update({
+        'vanishAfter': value == null ? FieldValue.delete() : value.inSeconds,
+      });
+
+  /// Messages already being deleted, so nothing is deleted twice.
+  final Set<String> _clearing = {};
+
+  @override
+  Future<void> clearExpired(
+      String conversationId, List<Message> messages) async {
+    final gone = messages.where((m) => _clearing.add(m.id)).toList();
+    if (gone.isEmpty) return;
+    final all = _conversations.doc(conversationId).collection('messages');
+    final batch = _db.batch();
+    for (final m in gone) {
+      _deleteVoice(batch, all.doc(m.id), m);
+      batch.delete(all.doc(m.id));
+    }
+    try {
+      await batch.commit();
+    } catch (_) {
+      // The other person's phone may have deleted them first.
+    }
+  }
+
+  void _deleteVoice(WriteBatch batch,
+      DocumentReference<Map<String, dynamic>> ref, Message message) {
+    for (var i = 0; i < (message.voice?.parts ?? 0); i++) {
+      batch.delete(ref.collection('media').doc('voice$i'));
+    }
+  }
+
+  String _short(String text) {
+    final runes = text.runes;
+    return runes.length <= 120
+        ? text
+        : '${String.fromCharCodes(runes.take(120))}…';
+  }
+
+  @override
+  Future<void> react(String conversationId, Message message, String? emoji) {
+    return _conversations
+        .doc(conversationId)
+        .collection('messages')
+        .doc(message.id)
+        .update({'reactions.$_uid': emoji ?? FieldValue.delete()});
+  }
+
+  @override
+  Future<void> unsend(String conversationId, Message message,
+      {required bool isLatest}) {
+    final ref = _conversations.doc(conversationId);
+    final batch = _db.batch();
+    final doc = ref.collection('messages').doc(message.id);
+    _deleteVoice(batch, doc, message);
+    batch.update(doc, {
+      'unsent': true,
+      'text': '',
+      'image': FieldValue.delete(),
+      'sticker': FieldValue.delete(),
+      'gif': FieldValue.delete(),
+      'voice': FieldValue.delete(),
+      'replyText': FieldValue.delete(),
+      'replySenderId': FieldValue.delete(),
+      'reactions': <String, String>{},
+    });
+    if (isLatest) batch.update(ref, {'lastText': 'Message unsent'});
+    return batch.commit();
+  }
+
+  @override
+  Future<void> editMessage(
+    Conversation conversation,
+    Message message,
+    String text, {
+    required bool isLatest,
+  }) {
+    final ref = _conversations.doc(conversation.id);
+    final batch = _db.batch();
+    batch.update(ref.collection('messages').doc(message.id),
+        {'text': text, 'edited': true});
+    if (isLatest && message.expiresAt == null) {
+      batch.update(ref, {'lastText': _short(text)});
+    }
+    return batch.commit();
+  }
+
+  @override
+  Future<List<Message>> history(String conversationId,
+      {Message? before, required int count}) async {
+    final messages = _conversations.doc(conversationId).collection('messages');
+    var query = messages.orderBy('sentAt', descending: true).limit(count);
+    if (before != null) {
+      query = query.startAfterDocument(await messages.doc(before.id).get());
+    }
+    return (await query.get()).docs.map(_messageFrom).toList();
+  }
+
+  @override
+  Future<void> setPinned(String conversationId, bool pinned) =>
+      _conversations.doc(conversationId).update({
+        'pinned.$_uid': pinned ? true : FieldValue.delete(),
+      });
+
+  // ----------------------------------------------------------------- groups
+
+  @override
+  Future<void> renameGroup(Conversation group, String title) =>
+      _conversations.doc(group.id).update({'title': title});
+
+  @override
+  Future<void> setGroupPhoto(Conversation group, Uint8List? photo) {
+    final ref = _conversations.doc(group.id);
+    final file = ref.collection('media').doc('photo');
+    final batch = _db.batch();
+    // Kept apart from the group itself, which changes with every message.
+    photo == null
+        ? batch.delete(file)
+        : batch.set(file, {'bytes': Blob(photo)});
+    batch.update(ref, {
+      'photoAt': photo == null
+          ? FieldValue.delete()
+          : DateTime.now().millisecondsSinceEpoch,
+    });
+    return batch.commit();
+  }
+
+  @override
+  Future<Uint8List?> loadGroupPhoto(String conversationId) async {
+    final doc = await _conversations
+        .doc(conversationId)
+        .collection('media')
+        .doc('photo')
+        .get();
+    return (doc.data()?['bytes'] as Blob?)?.bytes;
+  }
+
+  @override
+  Future<void> addToGroup(Conversation group, List<AppUser> people) =>
+      _conversations.doc(group.id).update({
+        'members': FieldValue.arrayUnion([for (final u in people) u.id]),
+        for (final u in people) 'names.${u.id}': u.name,
+      });
+
+  @override
+  Future<void> removeFromGroup(Conversation group, String userId) =>
+      _conversations.doc(group.id).update({
+        'members': FieldValue.arrayRemove([userId]),
+      });
+
+  @override
+  Future<void> leaveGroup(Conversation group) {
+    final others = group.othersThan(_uid);
+    return _conversations.doc(group.id).update({
+      'members': FieldValue.arrayRemove([_uid]),
+      if (group.adminId == _uid && others.isNotEmpty) 'admin': others.first,
+    });
+  }
+
+  @override
+  Future<void> markRead(String conversationId) {
+    return _conversations.doc(conversationId).update({
+      'unread.$_uid': 0,
+      'lastRead.$_uid': FieldValue.serverTimestamp(),
+    });
+  }
+
+  @override
+  Future<void> setTyping(String conversationId, bool typing) {
+    return _conversations.doc(conversationId).update({
+      'typing.$_uid':
+          typing ? FieldValue.serverTimestamp() : FieldValue.delete(),
+    });
+  }
+
+  // ---------------------------------------------------------------- stories
+
+  CollectionReference<Map<String, dynamic>> _storiesOf(String userId) =>
+      _db.collection('users').doc(userId).collection('stories');
+
+  Story _storyFrom(String ownerId, String id, Map<String, dynamic> d) => Story(
+        id: id,
+        ownerId: ownerId,
+        createdAt: _time(d['createdAt']),
+        expiresAt: _time(d['expiresAt']),
+        text: d['text'] as String? ?? '',
+        color: (d['color'] as num?)?.toInt() ?? 0,
+        hasPhoto: d['hasPhoto'] as bool? ?? false,
+      );
+
+  @override
+  Stream<List<Story>> stories(Set<String> people) {
+    final found = <String, List<Story>>{};
+    final subs = <StreamSubscription<Object?>>[];
+    late final StreamController<List<Story>> out;
+    void send() => out.add([
+          for (final list in found.values) ...list,
+        ]..sort((a, b) => a.createdAt.compareTo(b.createdAt)));
+
+    out = StreamController<List<Story>>(
+      onListen: () {
+        final now = Timestamp.now();
+        for (final id in {_uid, ...people}) {
+          subs.add(_storiesOf(id)
+              .where('expiresAt', isGreaterThan: now)
+              .snapshots()
+              .listen((s) {
+            found[id] = [
+              for (final d in s.docs) _storyFrom(id, d.id, d.data())
+            ];
+            send();
+          }, onError: (Object _) {})); // Not shared with me: show nothing.
+        }
+        _deleteOldStories(now).ignore();
+      },
+      onCancel: () => Future.wait([for (final sub in subs) sub.cancel()]),
+    );
+    return out.stream;
+  }
+
+  Future<void> _deleteOldStories(Timestamp now) async {
+    final old = await _storiesOf(_uid)
+        .where('expiresAt', isLessThanOrEqualTo: now)
+        .get();
+    for (final doc in old.docs) {
+      await deleteStory(_storyFrom(_uid, doc.id, doc.data()));
+    }
+  }
+
+  @override
+  Future<void> postStory(
+    List<Conversation> chats, {
+    String text = '',
+    int color = 0,
+    Uint8List? photo,
+  }) async {
+    await Future.wait([
+      for (final chat in chats)
+        if (!chat.isGroup) _markSpoke(chat)
+    ]);
+    final ref = _storiesOf(_uid).doc();
+    final batch = _db.batch();
+    batch.set(ref, {
+      'text': text,
+      'color': color,
+      'hasPhoto': photo != null,
+      'createdAt': FieldValue.serverTimestamp(),
+      'expiresAt': Timestamp.fromDate(DateTime.now().add(Story.lifetime)),
+    });
+    if (photo != null) {
+      batch.set(ref.collection('media').doc('photo'), {'bytes': Blob(photo)});
+    }
+    await batch.commit();
+  }
+
+  /// Chats from before stories existed don't record who has written in them,
+  /// so look for one message from me.
+  Future<void> _markSpoke(Conversation chat) async {
+    if (chat.lastText.isEmpty || chat.spoke.contains(_uid)) return;
+    final ref = _conversations.doc(chat.id);
+    try {
+      final mine = await ref
+          .collection('messages')
+          .where('senderId', isEqualTo: _uid)
+          .limit(1)
+          .get();
+      if (mine.docs.isNotEmpty) await ref.update({'spoke.$_uid': true});
+    } on FirebaseException catch (_) {}
+  }
+
+  @override
+  Future<Uint8List?> loadStoryPhoto(Story story) async {
+    final doc = await _storiesOf(story.ownerId)
+        .doc(story.id)
+        .collection('media')
+        .doc('photo')
+        .get();
+    return (doc.data()?['bytes'] as Blob?)?.bytes;
+  }
+
+  @override
+  Future<void> deleteStory(Story story) async {
+    final ref = _storiesOf(_uid).doc(story.id);
+    final views = await ref.collection('views').limit(400).get();
+    final batch = _db.batch();
+    for (final view in views.docs) {
+      batch.delete(view.reference);
+    }
+    batch.delete(ref.collection('media').doc('photo'));
+    batch.delete(ref);
+    await batch.commit();
+  }
+
+  @override
+  Future<void> markStorySeen(Story story) async {
+    if (story.ownerId == _uid) return;
+    await _storiesOf(story.ownerId)
+        .doc(story.id)
+        .collection('views')
+        .doc(_uid)
+        .set({'name': _me!.name, 'at': FieldValue.serverTimestamp()});
+  }
+
+  @override
+  Future<List<String>> storyViewers(Story story) async {
+    final views =
+        await _storiesOf(_uid).doc(story.id).collection('views').get();
+    return [for (final doc in views.docs) doc.data()['name'] as String? ?? ''];
+  }
+}

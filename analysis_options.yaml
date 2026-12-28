@@ -1,0 +1,5 @@
+analyzer:
+  errors:
+    # Newer Flutter versions suggest the separate material_ui and cupertino_ui
+    # packages. The imports used here work on both older and newer versions.
+    deprecated_member_use: ignore

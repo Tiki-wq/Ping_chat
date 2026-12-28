@@ -1,0 +1,420 @@
+import 'dart:async';
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart'
+    show RTCVideoRenderer, RTCVideoView, RTCVideoViewObjectFit;
+
+import '../models.dart';
+import '../services/call_service.dart';
+import '../services/chat_service.dart';
+import '../services/group_call_session.dart';
+import '../sounds.dart';
+import '../theme.dart';
+import '../voice_player.dart';
+import '../widgets/avatar.dart';
+import 'call_screen.dart' show CallButton;
+
+const _backdrop = Color(0xFF11162A);
+
+/// Starts a group call, or joins the one that is going on.
+Future<void> openGroupCall(
+  BuildContext context,
+  ChatService service,
+  Conversation chat, {
+  required bool video,
+}) async {
+  final groupCalls = service.groupCalls;
+  final calls = service.calls;
+  if (groupCalls == null || calls == null || calls.busy) return;
+  calls.busy = true;
+  final going = chat.call;
+  final joining = going != null && going.isLive;
+  final session = GroupCallSession(
+    room: groupCalls.room(chat.id, joining ? going.id : groupCalls.newId()),
+    myId: groupCalls.me.id,
+    joinId: groupCalls.newId(),
+    video: joining ? going.video : video,
+    isStarting: !joining,
+  );
+  if (!joining) {
+    service
+        .sendMessage(chat,
+            Draft.notice('started a group ${video ? 'video' : 'voice'} call'))
+        .ignore();
+  }
+  await Navigator.of(context).push(CupertinoPageRoute<void>(
+    fullscreenDialog: true,
+    builder: (_) => GroupCallScreen(
+      calls: calls,
+      session: session,
+      title: chat.titleFor(groupCalls.me.id),
+      myName: groupCalls.me.name,
+      nameOf: chat.nameOf,
+    ),
+  ));
+}
+
+/// Rings for a group call. Returns true if you choose to join.
+class IncomingGroupCall extends StatefulWidget {
+  const IncomingGroupCall({
+    super.key,
+    required this.title,
+    required this.callerName,
+    required this.video,
+    required this.stillGoing,
+  });
+
+  final String title;
+  final String callerName;
+  final bool video;
+
+  /// Sends false when the call is over.
+  final Stream<bool> stillGoing;
+
+  @override
+  State<IncomingGroupCall> createState() => _IncomingGroupCallState();
+}
+
+class _IncomingGroupCallState extends State<IncomingGroupCall> {
+  Timer? _giveUp;
+  StreamSubscription<bool>? _sub;
+  bool _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Sounds.instance.inCall = true;
+    Sounds.instance.startRinging();
+    _giveUp = Timer(const Duration(seconds: 40), () => _close(false));
+    _sub = widget.stillGoing.listen((going) {
+      if (!going) _close(false);
+    }, onError: (Object _) {});
+  }
+
+  void _close(bool join) {
+    if (_done || !mounted) return;
+    _done = true;
+    Navigator.of(context).pop(join);
+  }
+
+  @override
+  void dispose() {
+    _giveUp?.cancel();
+    _sub?.cancel();
+    Sounds.instance.stopRinging();
+    Sounds.instance.inCall = false;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: _backdrop,
+      body: SafeArea(
+        child: SizedBox(
+          width: double.infinity,
+          child: Column(
+            children: [
+              const Spacer(),
+              Avatar(name: widget.title, size: 128, isGroup: true),
+              const SizedBox(height: 22),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text(widget.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 30,
+                        fontWeight: FontWeight.w600)),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                  '${widget.callerName} started a '
+                  '${widget.video ? 'video' : 'voice'} call',
+                  textAlign: TextAlign.center,
+                  style:
+                      const TextStyle(color: Color(0xFFC3CAE0), fontSize: 17)),
+              const Spacer(),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  CallButton(CupertinoIcons.phone_down_fill, 'Decline',
+                      () => _close(false),
+                      color: AppColors.danger),
+                  CallButton(
+                      widget.video
+                          ? CupertinoIcons.video_camera_solid
+                          : CupertinoIcons.phone_fill,
+                      'Join',
+                      () => _close(true),
+                      color: const Color(0xFF1E9E55)),
+                ],
+              ),
+              const SizedBox(height: 36),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class GroupCallScreen extends StatefulWidget {
+  const GroupCallScreen({
+    super.key,
+    required this.calls,
+    required this.session,
+    required this.title,
+    required this.myName,
+    required this.nameOf,
+  });
+
+  /// Shared with one-to-one calls, so only one call can be open.
+  final CallService? calls;
+  final GroupCallSession session;
+  final String title;
+  final String myName;
+  final String Function(String userId) nameOf;
+
+  @override
+  State<GroupCallScreen> createState() => _GroupCallScreenState();
+}
+
+class _GroupCallScreenState extends State<GroupCallScreen> {
+  bool _closing = false;
+
+  GroupCallSession get _call => widget.session;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.calls?.busy = true;
+    Sounds.instance.inCall = true;
+    VoicePlayer.instance.stop();
+    _call.addListener(_changed);
+    _call.start();
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+    if (!_call.isOver || _closing) return;
+    _closing = true;
+    Timer(Duration(milliseconds: _call.error == null ? 400 : 2800), () {
+      if (mounted) Navigator.of(context).pop();
+    });
+  }
+
+  @override
+  void dispose() {
+    _call.removeListener(_changed);
+    _call.dispose();
+    Sounds.instance.inCall = false;
+    widget.calls?.busy = false;
+    super.dispose();
+  }
+
+  String get _status {
+    if (_call.error != null) return _call.error!;
+    if (_call.isOver) return 'Call ended';
+    if (!_call.joined) return 'Joining…';
+    final others = _call.peers.length;
+    return others == 0 ? 'Waiting for others to join' : '${others + 1} people';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tiles = [
+      _tile(
+        key: 'me',
+        userId: _call.myId,
+        name: widget.myName,
+        label: 'You',
+        view: _call.localView,
+        showVideo: _call.video &&
+            !_call.cameraOff &&
+            _call.localView.srcObject != null,
+        muted: _call.muted,
+        mirror: true,
+      ),
+      for (final peer in _call.peers)
+        _tile(
+          key: peer.joinId,
+          userId: peer.id,
+          name: widget.nameOf(peer.id),
+          label: peer.connected
+              ? widget.nameOf(peer.id).split(' ').first
+              : 'Connecting…',
+          view: peer.connected ? peer.view : null,
+          showVideo: _call.video && peer.connected && !peer.cameraOff,
+          muted: peer.muted,
+        ),
+    ];
+    return PopScope(
+      canPop: _call.isOver,
+      child: Scaffold(
+        backgroundColor: _backdrop,
+        body: SafeArea(
+          child: Column(
+            children: [
+              const SizedBox(height: 14),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text(widget.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w600)),
+              ),
+              const SizedBox(height: 3),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text(_status,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        color: Color(0xFFC3CAE0), fontSize: 15)),
+              ),
+              const SizedBox(height: 10),
+              Expanded(child: _grid(tiles)),
+              const SizedBox(height: 14),
+              if (!_call.isOver) _buttons(),
+              const SizedBox(height: 18),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _grid(List<Widget> tiles) {
+    return LayoutBuilder(builder: (context, box) {
+      final wide = box.maxWidth > box.maxHeight;
+      final columns = tiles.length <= 2
+          ? (wide ? tiles.length : 1)
+          : (wide && tiles.length > 4 ? 3 : 2);
+      final rows = (tiles.length / columns).ceil();
+      const gap = 8.0;
+      final width = (box.maxWidth - 20 - gap * (columns - 1)) / columns;
+      final height = (box.maxHeight - gap * (rows - 1)) / rows;
+      return Center(
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final tile in tiles)
+              SizedBox(
+                  key: tile.key,
+                  width: width.floorToDouble(),
+                  height: height.floorToDouble(),
+                  child: tile),
+          ],
+        ),
+      );
+    });
+  }
+
+  Widget _tile({
+    required String key,
+    required String userId,
+    required String name,
+    required String label,
+    required RTCVideoRenderer? view,
+    required bool showVideo,
+    required bool muted,
+    bool mirror = false,
+  }) {
+    return ClipRRect(
+      key: ValueKey(key),
+      borderRadius: BorderRadius.circular(20),
+      child: ColoredBox(
+        color: const Color(0xFF222A45),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Also there without video, because browsers play the sound
+            // through this view.
+            if (view != null && (showVideo || !mirror))
+              Opacity(
+                opacity: showVideo ? 1 : 0,
+                child: RTCVideoView(view,
+                    mirror: mirror,
+                    objectFit:
+                        RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
+              ),
+            if (!showVideo)
+              Center(child: Avatar(name: name, size: 76, userId: userId)),
+            Positioned(
+              left: 10,
+              bottom: 10,
+              right: 10,
+              child: Align(
+                alignment: Alignment.bottomLeft,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xB3000000),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (muted) ...[
+                        const Icon(CupertinoIcons.mic_slash_fill,
+                            color: Colors.white,
+                            size: 14,
+                            semanticLabel: 'Muted'),
+                        const SizedBox(width: 5),
+                      ],
+                      Flexible(
+                        child: Text(label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: Colors.white, fontSize: 14)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buttons() => Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 16,
+        runSpacing: 12,
+        children: [
+          CallButton(
+              _call.muted
+                  ? CupertinoIcons.mic_slash_fill
+                  : CupertinoIcons.mic_fill,
+              _call.muted ? 'Unmute' : 'Mute',
+              _call.toggleMute,
+              on: _call.muted),
+          if (_call.video)
+            CallButton(
+                CupertinoIcons.video_camera_solid,
+                _call.cameraOff ? 'Camera on' : 'Camera off',
+                _call.toggleCamera,
+                on: _call.cameraOff),
+          if (_call.video && !kIsWeb)
+            CallButton(CupertinoIcons.camera_rotate, 'Flip', _call.flipCamera),
+          if (!kIsWeb)
+            CallButton(CupertinoIcons.speaker_3_fill, 'Speaker',
+                () => _call.setSpeaker(!_call.speakerOn),
+                on: _call.speakerOn),
+          CallButton(CupertinoIcons.phone_down_fill, 'Leave', _call.hangUp,
+              color: AppColors.danger),
+        ],
+      );
+}

@@ -1,0 +1,27 @@
+const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const _months = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+String clock(DateTime t) =>
+    '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+/// "Today", "Yesterday", "Fri" or "3 Dec".
+String dayLabel(DateTime t, {DateTime? now}) {
+  final today = now ?? DateTime.now();
+  final days = DateTime.utc(today.year, today.month, today.day)
+      .difference(DateTime.utc(t.year, t.month, t.day))
+      .inDays;
+  if (days <= 0) return 'Today';
+  if (days == 1) return 'Yesterday';
+  if (days < 7) return _days[t.weekday - 1];
+  final date = '${t.day} ${_months[t.month - 1]}';
+  return t.year == today.year ? date : '$date ${t.year}';
+}
+
+/// Short time for the chat list: a clock time today, otherwise the day.
+String listTime(DateTime t, {DateTime? now}) {
+  final day = dayLabel(t, now: now);
+  return day == 'Today' ? clock(t) : day;
+}

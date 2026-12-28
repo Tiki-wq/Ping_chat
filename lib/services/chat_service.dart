@@ -1,0 +1,147 @@
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show ValueListenable;
+
+import '../models.dart';
+import 'call_service.dart';
+import 'group_call_service.dart';
+
+/// Everything the screens need from a backend. The app has two versions:
+/// DemoChatService (sample data) and FirebaseChatService (the real thing).
+abstract class ChatService {
+  bool get isDemo;
+
+  /// Voice and video calls, or null where they are not available.
+  CallService? get calls;
+  GroupCallService? get groupCalls;
+
+  /// The signed-in user, or null.
+  AppUser? get me;
+  Stream<AppUser?> get authChanges;
+
+  Future<void> signUp({
+    required String name,
+    required String username,
+    required String email,
+    required String password,
+  });
+  Future<void> signIn({required String email, required String password});
+  Future<void> signOut();
+
+  /// Emails a link for choosing a new password.
+  Future<void> resetPassword(String email);
+
+  /// Deletes your account for good. Asks for the password again, so nobody
+  /// can do it on a phone you left open.
+  Future<void> deleteAccount(String password);
+
+  /// Names of the people you blocked, by user id.
+  ValueListenable<Map<String, String>> get blocked;
+  Future<void> block(AppUser user);
+  Future<void> unblock(String userId);
+  Future<void> report({
+    required String userId,
+    required String reason,
+    String conversationId = '',
+    Message? message,
+  });
+
+  /// Tells others whether you are using Ping right now.
+  Future<void> setOnline(bool online);
+  Future<void> setHidesSeen(bool hides);
+
+  /// Null if they don't share it with you.
+  Stream<Presence?> presence(String userId);
+
+  Stream<List<Conversation>> conversations();
+  Stream<Conversation?> conversation(String id);
+
+  /// Newest message first.
+  Stream<List<Message>> messages(String conversationId, {required int limit});
+
+  Future<AppUser?> loadUser(String userId);
+
+  /// Saves your profile and updates your name in all your chats. A null photo
+  /// removes the one you had.
+  Future<void> updateProfile({
+    required String name,
+    required String bio,
+    required Uint8List? photo,
+  });
+
+  Future<List<AppUser>> searchUsers(String query);
+
+  /// People you have not chatted with yet: those who share a group with you
+  /// come first, then others who use the app.
+  Future<List<Suggestion>> suggestedPeople(List<Conversation> mine);
+
+  /// Opens the existing chat with one person, or creates a chat or group.
+  /// Returns the conversation id.
+  Future<String> openConversation(List<AppUser> others, {String title = ''});
+
+  Future<void> sendMessage(Conversation conversation, Draft draft);
+
+  /// Downloads the packed sound of a voice message.
+  Future<Uint8List> loadVoice(String conversationId, Message message);
+
+  Future<void> setTheme(String conversationId, String themeId);
+
+  /// Sets how long new messages last. Null keeps them.
+  Future<void> setVanishAfter(String conversationId, Duration? value);
+
+  /// Deletes disappearing messages whose time is up.
+  Future<void> clearExpired(String conversationId, List<Message> messages);
+
+  /// Pass null to remove your reaction.
+  Future<void> react(String conversationId, Message message, String? emoji);
+  Future<void> unsend(
+    String conversationId,
+    Message message, {
+    required bool isLatest,
+  });
+  Future<void> markRead(String conversationId);
+  Future<void> editMessage(
+    Conversation conversation,
+    Message message,
+    String text, {
+    required bool isLatest,
+  });
+
+  /// Older messages for searching, newest first.
+  Future<List<Message>> history(String conversationId,
+      {Message? before, required int count});
+  Future<void> setPinned(String conversationId, bool pinned);
+
+  Future<void> renameGroup(Conversation group, String title);
+  Future<void> setGroupPhoto(Conversation group, Uint8List? photo);
+  Future<Uint8List?> loadGroupPhoto(String conversationId);
+  Future<void> addToGroup(Conversation group, List<AppUser> people);
+  Future<void> removeFromGroup(Conversation group, String userId);
+  Future<void> leaveGroup(Conversation group);
+  Future<void> setTyping(String conversationId, bool typing);
+
+  /// Stories from the last 24 hours, yours included, oldest first.
+  Stream<List<Story>> stories(Set<String> people);
+  Future<void> postStory(
+    List<Conversation> chats, {
+    String text = '',
+    int color = 0,
+    Uint8List? photo,
+  });
+  Future<Uint8List?> loadStoryPhoto(Story story);
+  Future<void> deleteStory(Story story);
+  Future<void> markStorySeen(Story story);
+
+  /// Names of the people who saw your story.
+  Future<List<String>> storyViewers(Story story);
+}
+
+/// An error with a message that is safe to show to the user.
+class ChatException implements Exception {
+  const ChatException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}

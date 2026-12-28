@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "37426132718",
+    "project_id": "ping-e0ae9",
+    "storage_bucket": "ping-e0ae9.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:37426132718:android:52e9dacf38b21e9e1425ff",
+        "android_client_info": {
+          "package_name": "com.peterolajide.ping_chat"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBd5-o_IX0aI1HYjUgxOHfQBK1lZuNog8c"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

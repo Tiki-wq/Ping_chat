@@ -1,0 +1,34 @@
+name: ping_chat
+description: A real-time messaging app built with Flutter and Firebase.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ">=1.0.8 <3.0.0"
+  image_picker: ^1.1.2
+  audioplayers: ^6.1.0
+  record: ">=6.0.0 <8.0.0"
+  http: ^1.2.0
+  crypto: ^3.0.0
+  web: ">=0.5.1 <2.0.0"
+  flutter_webrtc: ">=0.12.0 <2.0.0"
+  shared_preferences: ^2.3.0
+  firebase_core: ">=3.0.0 <6.0.0"
+  firebase_auth: ">=5.0.0 <8.0.0"
+  cloud_firestore: ">=5.0.0 <8.0.0"
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo.png
+    - assets/sounds/
+    - assets/stickers/

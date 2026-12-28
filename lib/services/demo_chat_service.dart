@@ -1,0 +1,522 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show ValueNotifier;
+
+import '../models.dart';
+import '../people.dart';
+import 'call_service.dart';
+import 'chat_service.dart';
+import 'group_call_service.dart';
+
+/// Sample people and chats, kept in memory. Everything resets on restart.
+class DemoChatService implements ChatService {
+  DemoChatService() {
+    People.instance.start(loadUser, loadGroupPhoto);
+    _seed();
+  }
+
+  static const _people = [
+    AppUser(
+        id: 'amina',
+        name: 'Amina Bello',
+        username: 'amina',
+        bio: 'Party planner. Always early.'),
+    AppUser(id: 'tunde', name: 'Tunde Adeyemi', username: 'tunde'),
+    AppUser(id: 'chioma', name: 'Chioma Okafor', username: 'chioma'),
+    AppUser(id: 'yusuf', name: 'Yusuf Danladi', username: 'yusuf'),
+    AppUser(id: 'sade', name: 'Sade Balogun', username: 'sade'),
+    AppUser(id: 'emeka', name: 'Emeka Nwosu', username: 'emeka'),
+  ];
+
+  static const _replies = [
+    'Haha okay 😂',
+    'Sounds good to me',
+    'Give me five minutes',
+    'No wahala, talk soon',
+    'Really? Tell me more',
+  ];
+
+  final _changes = StreamController<void>.broadcast();
+  final Map<String, Conversation> _conversations = {};
+  final Map<String, List<Message>> _messages = {};
+  final Map<String, Uint8List> _sounds = {};
+  final Map<String, Uint8List> _photos = {};
+  final List<Story> _stories = [];
+  int _nextId = 0;
+  int _nextReply = 0;
+
+  AppUser? _me = const AppUser(id: 'me', name: 'You', username: 'you');
+
+  @override
+  bool get isDemo => true;
+
+  @override
+  CallService? get calls => null;
+
+  @override
+  GroupCallService? get groupCalls => null;
+
+  @override
+  AppUser? get me => _me;
+
+  @override
+  Stream<AppUser?> get authChanges => _watch(() => _me);
+
+  /// Sends the current value straight away, then again after every change.
+  Stream<T> _watch<T>(T Function() read) => Stream<T>.multi((controller) {
+        controller.add(read());
+        final sub = _changes.stream.listen((_) => controller.add(read()));
+        controller.onCancel = sub.cancel;
+      });
+
+  void _notify() => _changes.add(null);
+
+  void _seed() {
+    final now = DateTime.now();
+    DateTime ago(int minutes) => now.subtract(Duration(minutes: minutes));
+
+    void add(
+      String id,
+      List<AppUser> others,
+      List<(String, String, int)> lines, {
+      String title = '',
+      int unread = 0,
+    }) {
+      final messages = [
+        for (final (sender, text, minutes) in lines)
+          Message(
+            id: 'm${_nextId++}',
+            senderId: sender,
+            text: text,
+            sentAt: ago(minutes),
+          ),
+      ];
+      _messages[id] = messages.reversed.toList();
+      _conversations[id] = Conversation(
+        id: id,
+        members: ['me', ...others.map((u) => u.id)],
+        names: {'me': 'You', for (final u in others) u.id: u.name},
+        isGroup: others.length > 1,
+        admin: 'me',
+        title: title,
+        lastText: messages.last.text,
+        lastSenderId: messages.last.senderId,
+        updatedAt: messages.last.sentAt,
+        unread: {'me': unread},
+        lastRead: {for (final u in others) u.id: now},
+        spoke: {'me', ...others.map((u) => u.id)},
+      );
+    }
+
+    add(
+        'amina_me',
+        [_people[0]],
+        [
+          ('amina', 'Hey! Are you still coming on Saturday?', 95),
+          ('me', 'Yes, I will be there by 2', 93),
+          ('me', 'Should I bring anything?', 93),
+          ('amina', 'Just drinks please 🙏', 12),
+          ('amina', 'And come early if you can', 11),
+        ],
+        unread: 2);
+    add(
+        'group_project',
+        [_people[1], _people[2]],
+        [
+          ('tunde', 'I pushed the new login screen', 260),
+          ('chioma', 'Looks clean. I will test it tonight', 250),
+          ('me', 'Thanks both, I will review it after', 240),
+        ],
+        title: 'Project team');
+    add('me_yusuf', [
+      _people[3]
+    ], [
+      ('me', 'Did you see the match?', 1500),
+      ('yusuf', 'Don’t even talk about it 😭', 1490),
+    ]);
+
+    void story(String owner, String text, int color, int minutes) =>
+        _stories.add(Story(
+          id: 's${_nextId++}',
+          ownerId: owner,
+          text: text,
+          color: color,
+          createdAt: ago(minutes),
+          expiresAt: ago(minutes).add(Story.lifetime),
+        ));
+    story('amina', 'Saturday can’t come fast enough 🎉', 3, 50);
+    story('amina', 'Who is bringing the drinks?', 1, 35);
+    story('yusuf', 'New week, new goals', 0, 120);
+
+    final first = _messages['me_yusuf']!.first;
+    _messages['me_yusuf']![0] = first.withReactions({'me': '😂'});
+  }
+
+  @override
+  Future<void> signUp({
+    required String name,
+    required String username,
+    required String email,
+    required String password,
+  }) async {
+    _me = AppUser(id: 'me', name: name, username: username);
+    _notify();
+  }
+
+  @override
+  Future<void> signIn({required String email, required String password}) async {
+    _me = const AppUser(id: 'me', name: 'You', username: 'you');
+    _notify();
+  }
+
+  @override
+  Future<void> signOut() async {
+    _me = null;
+    _notify();
+  }
+
+  @override
+  Stream<List<Conversation>> conversations() =>
+      _watch(() => _conversations.values.toList()
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)));
+
+  @override
+  Stream<Conversation?> conversation(String id) =>
+      _watch(() => _conversations[id]);
+
+  @override
+  Stream<List<Message>> messages(String conversationId, {required int limit}) =>
+      _watch(() => (_messages[conversationId] ?? const <Message>[])
+          .take(limit)
+          .toList());
+
+  @override
+  Future<AppUser?> loadUser(String userId) async =>
+      userId == 'me' ? _me : _people.where((u) => u.id == userId).firstOrNull;
+
+  @override
+  Future<void> updateProfile({
+    required String name,
+    required String bio,
+    required Uint8List? photo,
+  }) async {
+    _me = AppUser(
+        id: 'me', name: name, username: _me!.username, bio: bio, photo: photo);
+    People.instance.put(_me!);
+    _notify();
+  }
+
+  @override
+  Future<List<AppUser>> searchUsers(String query) async {
+    final q = query.toLowerCase();
+    return _people
+        .where(
+            (u) => u.username.startsWith(q) || u.name.toLowerCase().contains(q))
+        .toList();
+  }
+
+  @override
+  Future<List<Suggestion>> suggestedPeople(List<Conversation> mine) async => [
+        for (final user in _people)
+          if (!mine.any((c) => c.isChatWith(user.id)))
+            Suggestion(
+              user,
+              mine.any((c) => c.isGroup && c.members.contains(user.id))
+                  ? 'In a group with you'
+                  : 'On Ping',
+            ),
+      ];
+
+  @override
+  Future<String> openConversation(List<AppUser> others,
+      {String title = ''}) async {
+    final isGroup = others.length > 1;
+    final ids = ['me', ...others.map((u) => u.id)]..sort();
+    final id = isGroup ? 'group_${_nextId++}' : ids.join('_');
+    if (!_conversations.containsKey(id)) {
+      _messages[id] = [];
+      _conversations[id] = Conversation(
+        id: id,
+        members: ids,
+        names: {'me': 'You', for (final u in others) u.id: u.name},
+        isGroup: isGroup,
+        admin: 'me',
+        title: title,
+        updatedAt: DateTime.now(),
+      );
+      _notify();
+    }
+    return id;
+  }
+
+  void _add(String conversationId, Message message) {
+    _messages[conversationId]!.insert(0, message);
+    final c = _conversations[conversationId]!;
+    _conversations[conversationId] = c.copyWith(
+      lastText: message.preview,
+      lastSenderId: message.senderId,
+      updatedAt: message.sentAt,
+      typing: {...c.typing}..remove(message.senderId),
+      unread: message.senderId == 'me'
+          ? c.unread
+          : {...c.unread, 'me': (c.unread['me'] ?? 0) + 1},
+    );
+    _notify();
+  }
+
+  @override
+  Future<void> sendMessage(Conversation conversation, Draft draft) async {
+    final id = conversation.id;
+    final vanish = conversation.vanishAfter;
+    final message = Message(
+      id: 'm${_nextId++}',
+      senderId: 'me',
+      text: draft.text,
+      image: draft.image,
+      sticker: draft.sticker,
+      gif: draft.gif,
+      voice: draft.voice?.note,
+      isNotice: draft.isNotice,
+      sentAt: DateTime.now(),
+      expiresAt: vanish == null ? null : DateTime.now().add(vanish),
+      replyText: draft.replyTo?.preview,
+      replySenderId: draft.replyTo?.senderId,
+    );
+    if (draft.voice != null) _sounds[message.id] = draft.voice!.sound;
+    _add(id, message);
+    if (draft.isNotice) return;
+
+    // Pretend the other person reads it, types and answers.
+    final other = conversation.othersThan('me').first;
+    Timer(const Duration(milliseconds: 900), () {
+      final c = _conversations[id]!;
+      final now = DateTime.now();
+      _conversations[id] = c.copyWith(
+        lastRead: {...c.lastRead, other: now},
+        typing: {...c.typing, other: now},
+      );
+      _notify();
+    });
+    Timer(const Duration(milliseconds: 2800), () {
+      _add(
+        id,
+        Message(
+          id: 'm${_nextId++}',
+          senderId: other,
+          text: _replies[_nextReply++ % _replies.length],
+          sentAt: DateTime.now(),
+        ),
+      );
+    });
+  }
+
+  void _replace(String conversationId, String id, Message Function(Message) f) {
+    final list = _messages[conversationId]!;
+    final i = list.indexWhere((m) => m.id == id);
+    if (i >= 0) list[i] = f(list[i]);
+    _notify();
+  }
+
+  @override
+  Future<void> react(
+      String conversationId, Message message, String? emoji) async {
+    _replace(conversationId, message.id, (m) {
+      final reactions = {...m.reactions}..remove('me');
+      if (emoji != null) reactions['me'] = emoji;
+      return m.withReactions(reactions);
+    });
+  }
+
+  @override
+  Future<void> unsend(String conversationId, Message message,
+      {required bool isLatest}) async {
+    if (isLatest) {
+      _conversations[conversationId] =
+          _conversations[conversationId]!.copyWith(lastText: 'Message unsent');
+    }
+    _replace(conversationId, message.id, (m) => m.asUnsent());
+  }
+
+  @override
+  Future<void> markRead(String conversationId) async {
+    final c = _conversations[conversationId]!;
+    _conversations[conversationId] = c.copyWith(unread: {...c.unread, 'me': 0});
+    _notify();
+  }
+
+  @override
+  Future<void> setTyping(String conversationId, bool typing) async {}
+
+  @override
+  Future<Uint8List> loadVoice(String conversationId, Message message) async =>
+      _sounds[message.id]!;
+
+  void _change(String id, Conversation Function(Conversation) f) {
+    _conversations[id] = f(_conversations[id]!);
+    _notify();
+  }
+
+  @override
+  Future<void> setTheme(String conversationId, String themeId) async =>
+      _change(conversationId, (c) => c.copyWith(themeId: themeId));
+
+  @override
+  Future<void> setVanishAfter(String conversationId, Duration? value) async =>
+      _change(conversationId, (c) => c.copyWith(vanishAfter: () => value));
+
+  @override
+  Future<void> clearExpired(
+      String conversationId, List<Message> messages) async {
+    final ids = {for (final m in messages) m.id};
+    _messages[conversationId]!.removeWhere((m) => ids.contains(m.id));
+    _notify();
+  }
+
+  @override
+  Stream<List<Story>> stories(Set<String> people) =>
+      _watch(() => [..._stories]);
+
+  @override
+  Future<void> postStory(
+    List<Conversation> chats, {
+    String text = '',
+    int color = 0,
+    Uint8List? photo,
+  }) async {
+    final now = DateTime.now();
+    final id = 's${_nextId++}';
+    if (photo != null) _photos[id] = photo;
+    _stories.add(Story(
+      id: id,
+      ownerId: 'me',
+      createdAt: now,
+      expiresAt: now.add(Story.lifetime),
+      text: text,
+      color: color,
+      hasPhoto: photo != null,
+    ));
+    _notify();
+  }
+
+  @override
+  Future<Uint8List?> loadStoryPhoto(Story story) async => _photos[story.id];
+
+  @override
+  Future<void> deleteStory(Story story) async {
+    _stories.removeWhere((s) => s.id == story.id);
+    _notify();
+  }
+
+  @override
+  Future<void> markStorySeen(Story story) async {}
+
+  @override
+  Future<List<String>> storyViewers(Story story) async =>
+      const ['Amina Bello', 'Yusuf Danladi'];
+
+  @override
+  Future<void> resetPassword(String email) async {}
+
+  @override
+  Future<void> deleteAccount(String password) => signOut();
+
+  @override
+  final ValueNotifier<Map<String, String>> blocked = ValueNotifier(const {});
+
+  @override
+  Future<void> block(AppUser user) async =>
+      blocked.value = {...blocked.value, user.id: user.name};
+
+  @override
+  Future<void> unblock(String userId) async =>
+      blocked.value = {...blocked.value}..remove(userId);
+
+  @override
+  Future<void> report({
+    required String userId,
+    required String reason,
+    String conversationId = '',
+    Message? message,
+  }) async {}
+
+  @override
+  Future<void> setOnline(bool online) async {}
+
+  @override
+  Future<void> setHidesSeen(bool hides) async =>
+      _me = _me!.copyWith(hidesSeen: hides);
+
+  @override
+  Stream<Presence?> presence(String userId) => Stream.value(Presence(
+        isOpen: userId == 'amina',
+        at: DateTime.now()
+            .subtract(Duration(minutes: userId == 'amina' ? 0 : 42)),
+      ));
+
+  @override
+  Future<void> editMessage(
+    Conversation conversation,
+    Message message,
+    String text, {
+    required bool isLatest,
+  }) async {
+    if (isLatest) {
+      _change(conversation.id, (c) => c.copyWith(lastText: text));
+    }
+    _replace(conversation.id, message.id, (m) => m.withText(text));
+  }
+
+  @override
+  Future<List<Message>> history(String conversationId,
+      {Message? before, required int count}) async {
+    final all = _messages[conversationId]!;
+    final from =
+        before == null ? 0 : all.indexWhere((m) => m.id == before.id) + 1;
+    return all.skip(from).take(count).toList();
+  }
+
+  @override
+  Future<void> setPinned(String conversationId, bool pinned) async => _change(
+      conversationId,
+      (c) => c.copyWith(pinnedBy: pinned ? const {'me'} : const {}));
+
+  @override
+  Future<void> renameGroup(Conversation group, String title) async =>
+      _change(group.id, (c) => c.copyWith(title: title));
+
+  @override
+  Future<void> setGroupPhoto(Conversation group, Uint8List? photo) async {
+    if (photo != null) _photos[group.id] = photo;
+    _change(
+        group.id,
+        (c) => c.copyWith(
+            photoAt: () =>
+                photo == null ? null : DateTime.now().millisecondsSinceEpoch));
+  }
+
+  @override
+  Future<Uint8List?> loadGroupPhoto(String conversationId) async =>
+      _photos[conversationId];
+
+  @override
+  Future<void> addToGroup(Conversation group, List<AppUser> people) async =>
+      _change(
+          group.id,
+          (c) => c.copyWith(
+              members: [...c.members, ...people.map((u) => u.id)],
+              names: {...c.names, for (final u in people) u.id: u.name}));
+
+  @override
+  Future<void> removeFromGroup(Conversation group, String userId) async =>
+      _change(
+          group.id,
+          (c) => c.copyWith(
+              members: c.members.where((id) => id != userId).toList()));
+
+  @override
+  Future<void> leaveGroup(Conversation group) async {
+    _conversations.remove(group.id);
+    _notify();
+  }
+}
