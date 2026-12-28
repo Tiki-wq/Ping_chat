@@ -32,6 +32,10 @@ const groupTitle = (chat, readerId) =>
     80,
   );
 
+/** Muted and archived chats stay quiet. */
+const wants = (chat) => (id) =>
+  !(id in (chat.muted ?? {})) && !(id in (chat.archived ?? {}));
+
 export function createPush(db, messaging, now = Date.now) {
   /** Leaves out the sender and everyone who blocked them. */
   async function readers(memberIds, senderId) {
@@ -104,9 +108,7 @@ export function createPush(db, messaging, now = Date.now) {
       if (!chat) return;
       const text = short(preview(message), 200);
       const sender = nameIn(chat, message.senderId);
-      const muted = chat.muted ?? {};
-      const members = chat.members.filter((id) => !(id in muted));
-      await notify(await readers(members, message.senderId), {
+      await notify(await readers(chat.members.filter(wants(chat)), message.senderId), {
         conversationId,
         isCall: false,
         tag: conversationId,
@@ -160,7 +162,8 @@ export function createPush(db, messaging, now = Date.now) {
       // Only the person who starts it makes phones ring, and only once.
       if (!call || call.id !== caller.callId || call.by !== callerId) return;
       if ((now() - call.startedAt.toMillis()) / 1000 > RING_SECONDS) return;
-      await notify(await readers(chat.members, callerId), {
+      const members = chat.members.filter((id) => !(id in (chat.muted ?? {})));
+      await notify(await readers(members, callerId), {
         conversationId,
         isCall: true,
         tag: call.id,

@@ -94,12 +94,10 @@ class FirebaseChatService implements ChatService {
   Future<void> restoreSession() async {
     final user = await _auth.authStateChanges().first;
     if (user == null) return;
-    try {
-      _me = await loadUser(user.uid);
-      _startPeople();
-    } catch (_) {
-      _me = null; // Falls back to the sign-in screen.
-    }
+    // A failure goes to the splash, which offers to try again. You are still
+    // signed in, so the sign-in page would be wrong.
+    _me = await loadUser(user.uid);
+    _startPeople();
   }
 
   @override
@@ -221,7 +219,7 @@ class FirebaseChatService implements ChatService {
   Future<void> signOut() async {
     await Push.instance.stop();
     try {
-      await setOnline(false);
+      await setOnline(false).timeout(const Duration(seconds: 3));
     } catch (_) {}
     _setMe(null);
     await _auth.signOut();
@@ -254,9 +252,9 @@ class FirebaseChatService implements ChatService {
       final chats =
           await _conversations.where('members', arrayContains: me.id).get();
       for (final doc in chats.docs) {
-        final chat = _conversationFrom(doc.id, doc.data());
+        final chat = _orNull(() => _conversationFrom(doc.id, doc.data()));
         await doc.reference.update({'names.${me.id}': 'Deleted account'});
-        if (chat.isGroup) await leaveGroup(chat);
+        if (chat != null && chat.isGroup) await leaveGroup(chat);
       }
       final stories = await _storiesOf(me.id).get();
       for (final doc in stories.docs) {
@@ -433,6 +431,10 @@ class FirebaseChatService implements ChatService {
       batch.set(_friendsOf(_uid).doc(userId), at);
       batch.set(_friendsOf(userId).doc(_uid), at);
       batch.delete(_requests.doc('${userId}_$_uid'));
+      // You may both have asked at the same moment.
+      if (friends.value.sent.contains(userId)) {
+        batch.delete(_requests.doc('${_uid}_$userId'));
+      }
       return batch.commit();
     }
     return _requests.doc('${_uid}_$userId').set({
@@ -457,6 +459,14 @@ class FirebaseChatService implements ChatService {
     final batch = _db.batch();
     batch.delete(_friendsOf(_uid).doc(userId));
     batch.delete(_friendsOf(userId).doc(_uid));
+    // A request left over would make you friends again.
+    final now = friends.value;
+    if (now.incoming.contains(userId)) {
+      batch.delete(_requests.doc('${userId}_$_uid'));
+    }
+    if (now.sent.contains(userId)) {
+      batch.delete(_requests.doc('${_uid}_$userId'));
+    }
     return batch.commit();
   }
 
@@ -568,18 +578,18 @@ class FirebaseChatService implements ChatService {
           .listen((s) {
         found[mySide] = [
           for (final doc in s.docs)
-            PastCall(
-              id: doc.id,
-              otherId: doc.data()[otherSide] as String? ?? '',
-              wasMine: mySide == 'callerId',
-              video: doc.data()['video'] as bool? ?? false,
-              status: doc.data()['status'] as String? ?? 'ended',
-              at: _time(doc.data()['createdAt']),
-              name: mySide == 'callerId'
-                  ? ''
-                  : doc.data()['callerName'] as String? ?? '',
-            ),
-        ];
+            _orNull(() => PastCall(
+                  id: doc.id,
+                  otherId: doc.data()[otherSide] as String? ?? '',
+                  wasMine: mySide == 'callerId',
+                  video: doc.data()['video'] as bool? ?? false,
+                  status: doc.data()['status'] as String? ?? 'ended',
+                  at: _time(doc.data()['createdAt']),
+                  name: mySide == 'callerId'
+                      ? ''
+                      : doc.data()['callerName'] as String? ?? '',
+                )),
+        ].nonNulls.toList();
         out.add([for (final list in found.values) ...list]
           ..sort((a, b) => b.at.compareTo(a.at)));
       }, onError: out.addError));
@@ -636,6 +646,16 @@ class FirebaseChatService implements ChatService {
           e.key as String: _time(e.value),
       };
 
+  /// Null for something another app saved in a broken form, so that one bad
+  /// chat or message can't hide all the others.
+  T? _orNull<T>(T Function() read) {
+    try {
+      return read();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Conversation _conversationFrom(String id, Map<String, dynamic> d) {
     return Conversation(
       id: id,
@@ -668,8 +688,10 @@ class FirebaseChatService implements ChatService {
 
   GroupCallInfo? _callFrom(Object? value) {
     if (value is! Map) return null;
+    final id = value['id'];
+    if (id is! String || id.isEmpty) return null;
     return GroupCallInfo(
-      id: value['id'] as String? ?? '',
+      id: id,
       startedBy: value['by'] as String? ?? '',
       video: value['video'] as bool? ?? false,
       startedAt: _time(value['startedAt']),
@@ -724,8 +746,10 @@ class FirebaseChatService implements ChatService {
   @override
   Stream<List<Conversation>> conversations() {
     final mine = _conversations.where('members', arrayContains: _uid);
-    return _live.follow(mine.snapshots).map((s) =>
-        s.docs.map((d) => _conversationFrom(d.id, d.data())).toList()
+    return _live.follow(mine.snapshots).map((s) => [
+          for (final d in s.docs)
+            _orNull(() => _conversationFrom(d.id, d.data())),
+        ].nonNulls.toList()
           ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)));
   }
 
@@ -775,7 +799,10 @@ class FirebaseChatService implements ChatService {
         .limit(limit);
     return _live
         .follow(() => newest.snapshots(includeMetadataChanges: true))
-        .map((s) => s.docs.map(_messageFrom).toList());
+        .map((s) => s.docs
+            .map((d) => _orNull(() => _messageFrom(d)))
+            .nonNulls
+            .toList());
   }
 
   @override
@@ -989,15 +1016,22 @@ class FirebaseChatService implements ChatService {
     final gone = messages.where((m) => _clearing.add(m.id)).toList();
     if (gone.isEmpty) return;
     final all = _conversations.doc(conversationId).collection('messages');
-    final batch = _db.batch();
-    for (final m in gone) {
-      _deleteVoice(batch, all.doc(m.id), m);
-      batch.delete(all.doc(m.id));
-    }
-    try {
-      await batch.commit();
-    } catch (_) {
-      // The other person's phone may have deleted them first.
+    // A few at a time, because the rules look things up for each one.
+    for (var i = 0; i < gone.length; i += 8) {
+      final some = gone.skip(i).take(8).toList();
+      final batch = _db.batch();
+      for (final m in some) {
+        _deleteVoice(batch, all.doc(m.id), m);
+        batch.delete(all.doc(m.id));
+      }
+      try {
+        await batch.commit();
+      } catch (_) {
+        // The other person's phone may have deleted them first. If not, they
+        // can be tried again in a while.
+        Timer(const Duration(minutes: 1),
+            () => _clearing.removeAll(some.map((m) => m.id)));
+      }
     }
   }
 
@@ -1071,7 +1105,8 @@ class FirebaseChatService implements ChatService {
     if (before != null) {
       query = query.startAfterDocument(await messages.doc(before.id).get());
     }
-    return (await query.get()).docs.map(_messageFrom).toList();
+    final found = (await query.get()).docs;
+    return found.map((d) => _orNull(() => _messageFrom(d))).nonNulls.toList();
   }
 
   @override

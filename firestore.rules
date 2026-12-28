@@ -75,13 +75,18 @@ service cloud.firestore {
         // turned that off.
         allow read: if signedIn() && (uid() == userId
           || (areFriends(userId, uid())
+              && !hasBlocked(userId, uid())
               && get(/databases/$(db)/documents/users/$(userId)).data.get('hidesFriends', false) == false));
         allow create, update: if signedIn()
           && userId != friendId
           && (uid() == userId || uid() == friendId)
           && request.resource.data.keys().hasOnly(['at'])
           && request.resource.data.at == request.time
-          && exists(/databases/$(db)/documents/friendRequests/$(other() + '_' + uid()));
+          && exists(/databases/$(db)/documents/friendRequests/$(other() + '_' + uid()))
+          // The request is used up, so nobody can add themselves back later.
+          && !existsAfter(/databases/$(db)/documents/friendRequests/$(other() + '_' + uid()))
+          && !hasBlocked(other(), uid())
+          && !hasBlocked(uid(), other());
         allow delete: if signedIn() && (uid() == userId || uid() == friendId);
       }
 
@@ -193,6 +198,9 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && request.resource.data.callerName
            == get(/databases/$(db)/documents/users/$(uid())).data.name
+        && get(/databases/$(db)/documents/conversations/$(request.resource.data.conversationId)).data.get('isGroup', false) == false
+        && request.resource.data.video is bool
+        && request.resource.data.offer is map
         && get(/databases/$(db)/documents/conversations/$(request.resource.data.conversationId)).data.members
            .hasAll([uid(), request.resource.data.calleeId]);
 
@@ -229,8 +237,18 @@ service cloud.firestore {
         && request.resource.data.get('admin', uid()) == uid()
         && request.resource.data.names[uid()]
            == get(/databases/$(db)/documents/users/$(uid())).data.name
-        && (request.resource.data.isGroup == true
+        // A new chat is empty, so nobody can put words in it.
+        && request.resource.data.lastText == ''
+        && request.resource.data.lastSenderId == ''
+        && request.resource.data.unread.size() == 0
+        && request.resource.data.title is string
+        && request.resource.data.title.size() <= 60
+        // Two ids joined by _ belong to the chat of those two people.
+        && ((request.resource.data.isGroup == true
+             && !conversationId.matches('.*_.*'))
             || (request.resource.data.members.size() == 2
+                && request.resource.data.isGroup == false
+                && request.resource.data.members[0] < request.resource.data.members[1]
                 && conversationId == request.resource.data.members[0]
                    + '_' + request.resource.data.members[1]));
 
@@ -249,6 +267,11 @@ service cloud.firestore {
         && request.resource.data.get('archived', {}).diff(resource.data.get('archived', {}))
            .affectedKeys().hasOnly([uid()])
         && request.resource.data.title.size() <= 60
+        && request.resource.data.lastText is string
+        && request.resource.data.lastText.size() <= 500
+        && request.resource.data.lastSenderId in [resource.data.lastSenderId, uid()]
+        && request.resource.data.get('unread', {}) is map
+        && (resource.data.isGroup || isSilent() || noBlock(resource.data.members))
         // You can only change your own name, to the one on your profile.
         && request.resource.data.names.diff(resource.data.names)
            .affectedKeys().hasOnly([uid()])
@@ -262,6 +285,19 @@ service cloud.firestore {
            .affectedKeys().hasOnly([uid()])
         && request.resource.data.typing.diff(resource.data.typing)
            .affectedKeys().hasOnly([uid()]);
+
+      function noBlock(members) {
+        return !hasBlocked(members[0], members[1])
+          && !hasBlocked(members[1], members[0]);
+      }
+
+      // True if the other person would not notice this change in their list.
+      function isSilent() {
+        return !change().hasAny(['lastSenderId', 'updatedAt'])
+          && request.resource.data.lastText in [resource.data.lastText, 'Message unsent']
+          && request.resource.data.get('unread', {}).diff(resource.data.get('unread', {}))
+             .affectedKeys().hasOnly([uid()]);
+      }
 
       // Changing who is in a group.
       function adminOf(data) { return data.get('admin', data.members[0]); }
@@ -333,6 +369,9 @@ service cloud.firestore {
         allow read: if isMember();
 
         allow create: if isMember() && isOpen()
+          && request.resource.data.keys().hasOnly(['senderId', 'text', 'sentAt',
+               'reactions', 'unsent', 'notice', 'image', 'sticker', 'gif',
+               'voice', 'replyText', 'replySenderId', 'expiresAt'])
           && request.resource.data.senderId == uid()
           && request.resource.data.sentAt == request.time
           && request.resource.data.text is string

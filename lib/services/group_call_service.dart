@@ -44,7 +44,7 @@ abstract class GroupCallRoom {
   Future<void> join(String joinId, {bool muted, bool cameraOff});
 
   /// Leaves, and closes the call for the group if nobody is left.
-  Future<void> leave({required bool isLast});
+  Future<void> leave();
   Future<void> keepAlive();
   Stream<List<Caller>> callers();
   Stream<Signal> signals(String myJoinId);
@@ -98,19 +98,26 @@ class _FirestoreRoom implements GroupCallRoom {
       });
 
   @override
-  Future<void> leave({required bool isLast}) async {
+  Future<void> leave() async {
     await _callers.doc(myId).delete();
-    if (!isLast) return;
-    // Somebody may have started a newer call in the meantime.
-    final call = (await _chat.get()).data()?['groupCall'];
-    if (call is Map && call['id'] == callId) {
-      await _chat.update({'groupCall': FieldValue.delete()});
+    final left =
+        await _callers.where('callId', isEqualTo: callId).limit(1).get();
+    if (left.docs.isEmpty) {
+      await _ifCurrent({'groupCall': FieldValue.delete()});
     }
   }
 
   @override
   Future<void> keepAlive() =>
-      _chat.update({'groupCall.aliveAt': FieldValue.serverTimestamp()});
+      _ifCurrent({'groupCall.aliveAt': FieldValue.serverTimestamp()});
+
+  /// Changes the chat only while it still shows this call. It may be over, or
+  /// somebody may have started a newer one.
+  Future<void> _ifCurrent(Map<String, Object> change) =>
+      FirebaseFirestore.instance.runTransaction((t) async {
+        final call = (await t.get(_chat)).data()?['groupCall'];
+        if (call is Map && call['id'] == callId) t.update(_chat, change);
+      });
 
   @override
   Stream<List<Caller>> callers() =>

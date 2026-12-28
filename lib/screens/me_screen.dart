@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../alerts.dart';
 import '../appearance.dart';
 import '../models.dart';
+import '../ongoing_call.dart';
 import '../services/chat_service.dart';
 import '../sounds.dart';
 import '../theme.dart';
@@ -59,7 +60,9 @@ class _MeScreenState extends State<MeScreen> {
         title: 'Sign out?',
         text: 'Your chats stay safe. Sign in again to see them.',
         action: 'Sign out');
-    if (sure) await widget.service.signOut();
+    if (!sure) return;
+    OngoingCall.instance.end();
+    await widget.service.signOut();
   }
 
   @override

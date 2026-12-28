@@ -29,8 +29,12 @@ class _FadeSlideInState extends State<FadeSlideIn>
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_controller.isAnimating || _controller.isCompleted) return;
+    // Rows that come in by scrolling are simply there.
+    final list = Scrollable.maybeOf(context)?.position;
+    final scrolled = widget.index > 10 ||
+        (list != null && list.hasPixels && list.pixels > 0);
     // Respect the phone's "reduce motion" setting.
-    MediaQuery.disableAnimationsOf(context)
+    scrolled || MediaQuery.disableAnimationsOf(context)
         ? _controller.value = 1
         : _controller.forward();
   }

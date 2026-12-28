@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../models.dart';
+import '../ongoing_call.dart';
 import '../services/mic_error.dart';
 import '../services/voice_recorder.dart';
 import '../theme.dart';
@@ -31,6 +32,8 @@ class Composer extends StatefulWidget {
     this.onCancelReply,
     this.editing,
     this.onCancelEdit,
+    this.draft = '',
+    this.onDraft,
   });
 
   final ValueChanged<Draft> onSend;
@@ -44,6 +47,10 @@ class Composer extends StatefulWidget {
   final Message? editing;
   final VoidCallback? onCancelEdit;
 
+  /// What was typed here before, and where to keep it when this closes.
+  final String draft;
+  final ValueChanged<String>? onDraft;
+
   @override
   State<Composer> createState() => _ComposerState();
 }
@@ -54,6 +61,10 @@ class _ComposerState extends State<Composer> {
 
   final _text = EmojiTextController();
   Uint8List? _image;
+
+  /// Put aside while you change an older message.
+  String _keptText = '';
+  Uint8List? _keptImage;
   Timer? _idle;
   DateTime? _typingSentAt;
 
@@ -66,7 +77,14 @@ class _ComposerState extends State<Composer> {
   bool get _canSend => _text.text.trim().isNotEmpty || _image != null;
 
   @override
+  void initState() {
+    super.initState();
+    _text.text = widget.draft;
+  }
+
+  @override
   void dispose() {
+    widget.onDraft?.call(widget.editing == null ? _text.text : _keptText);
     _stopTyping();
     _recorder?.dispose();
     _text.dispose();
@@ -78,8 +96,12 @@ class _ComposerState extends State<Composer> {
     super.didUpdateWidget(old);
     final editing = widget.editing;
     if (editing?.id == old.editing?.id) return;
-    _image = null;
-    final text = editing?.text ?? '';
+    if (old.editing == null) {
+      _keptText = _text.text;
+      _keptImage = _image;
+    }
+    _image = editing == null ? _keptImage : null;
+    final text = editing?.text ?? _keptText;
     _text.value = TextEditingValue(
         text: text, selection: TextSelection.collapsed(offset: text.length));
   }
@@ -159,6 +181,10 @@ class _ComposerState extends State<Composer> {
 
   Future<void> _startVoice({bool locked = false}) async {
     if (_voice != _Voice.off) return;
+    if (OngoingCall.instance.isActive) {
+      _say('You can record again when your call is over.');
+      return;
+    }
     _pressedAt = DateTime.now();
     _slide = 0;
     setState(() => _voice = _Voice.starting);

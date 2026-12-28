@@ -50,14 +50,17 @@ class CallService {
   Call? _callFrom(DocumentSnapshot<Map<String, dynamic>> doc) {
     final d = doc.data();
     if (d == null) return null;
+    Map<String, dynamic>? map(Object? value) =>
+        value is Map<String, dynamic> ? value : null;
+    String? text(Object? value) => value is String ? value : null;
     return Call(
       id: doc.id,
-      callerId: d['callerId'] as String? ?? '',
-      callerName: d['callerName'] as String? ?? 'Someone',
-      video: d['video'] as bool? ?? false,
-      status: d['status'] as String? ?? 'ended',
-      offer: d['offer'] as Map<String, dynamic>?,
-      answer: d['answer'] as Map<String, dynamic>?,
+      callerId: text(d['callerId']) ?? '',
+      callerName: text(d['callerName']) ?? 'Someone',
+      video: d['video'] == true,
+      status: text(d['status']) ?? 'ended',
+      offer: map(d['offer']),
+      answer: map(d['answer']),
       createdAt: (d['createdAt'] as Timestamp?)?.toDate(),
     );
   }
@@ -71,7 +74,7 @@ class CallService {
     final calls = _calls
         .where('calleeId', isEqualTo: me.id)
         .where('status', isEqualTo: 'ringing')
-        .snapshots();
+        .snapshots(includeMetadataChanges: true);
     await for (final snapshot in calls) {
       for (final change in snapshot.docChanges) {
         if (change.type != DocumentChangeType.added) continue;
@@ -83,7 +86,8 @@ class CallService {
         if (first && age > const Duration(minutes: 1)) continue;
         yield call;
       }
-      first = false;
+      // What this device had saved comes first, then the server's answer.
+      if (!snapshot.metadata.isFromCache) first = false;
     }
   }
 
@@ -97,16 +101,17 @@ class CallService {
     required Map<String, dynamic> offer,
   }) async {
     final ref = _calls.doc();
-    await ref.set({
-      'callerId': me.id,
-      'callerName': me.name,
-      'calleeId': calleeId,
-      'conversationId': conversationId,
-      'video': video,
-      'status': 'ringing',
-      'offer': offer,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
+    // A plain write would wait for a connection and ring much later.
+    await FirebaseFirestore.instance.runTransaction((t) async => t.set(ref, {
+          'callerId': me.id,
+          'callerName': me.name,
+          'calleeId': calleeId,
+          'conversationId': conversationId,
+          'video': video,
+          'status': 'ringing',
+          'offer': offer,
+          'createdAt': FieldValue.serverTimestamp(),
+        }));
     return ref.id;
   }
 

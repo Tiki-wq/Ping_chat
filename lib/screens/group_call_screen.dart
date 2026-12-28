@@ -7,6 +7,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart'
     show RTCVideoRenderer, RTCVideoView, RTCVideoViewObjectFit;
 
 import '../models.dart';
+import '../ongoing_call.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../services/group_call_session.dart';
@@ -17,17 +18,18 @@ import '../voice_player.dart';
 import '../widgets/audio_sheet.dart';
 import '../widgets/avatar.dart';
 import '../widgets/call_effects.dart';
+import '../widgets/call_window.dart';
 import 'call_screen.dart' show CallBar, CallButton;
 
 const _backdrop = Color(0xFF11162A);
 
 /// Starts a group call, or joins the one that is going on.
-Future<void> openGroupCall(
+void openGroupCall(
   BuildContext context,
   ChatService service,
   Conversation chat, {
   required bool video,
-}) async {
+}) {
   final groupCalls = service.groupCalls;
   final calls = service.calls;
   if (groupCalls == null || calls == null || calls.busy) return;
@@ -47,15 +49,12 @@ Future<void> openGroupCall(
             Draft.notice('started a group ${video ? 'video' : 'voice'} call'))
         .ignore();
   }
-  await Navigator.of(context).push(CupertinoPageRoute<void>(
-    fullscreenDialog: true,
-    builder: (_) => GroupCallScreen(
-      calls: calls,
-      session: session,
-      title: chat.titleFor(groupCalls.me.id),
-      myName: groupCalls.me.name,
-      nameOf: chat.nameOf,
-    ),
+  OngoingCall.instance.show(GroupCallScreen(
+    calls: calls,
+    session: session,
+    title: chat.titleFor(groupCalls.me.id),
+    myName: groupCalls.me.name,
+    nameOf: chat.nameOf,
   ));
 }
 
@@ -99,6 +98,7 @@ class _IncomingGroupCallState extends State<IncomingGroupCall> {
   void _close(bool join) {
     if (_done || !mounted) return;
     _done = true;
+    _quiet();
     Navigator.of(context).pop(join);
   }
 
@@ -106,9 +106,14 @@ class _IncomingGroupCallState extends State<IncomingGroupCall> {
   void dispose() {
     _giveUp?.cancel();
     _sub?.cancel();
+    // Already done before joining: by now that call may be going on.
+    if (!_done) _quiet();
+    super.dispose();
+  }
+
+  void _quiet() {
     Sounds.instance.stopRinging();
     Sounds.instance.inCall = false;
-    super.dispose();
   }
 
   @override
@@ -200,21 +205,40 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     widget.calls?.busy = true;
     Sounds.instance.inCall = true;
     VoicePlayer.instance.stop();
+    OngoingCall.instance.attach(hangUp: _call.hangUp);
+    OngoingCall.instance.addListener(_redraw);
     _call.addListener(_changed);
     _call.start();
+    _report();
   }
 
-  void _changed() {
+  void _redraw() {
     if (mounted) setState(() {});
+  }
+
+  void _report() => OngoingCall.instance
+      .update(canShrink: !_call.isOver, hasPicture: _picture != null);
+
+  /// The first other person with their camera on.
+  GroupPeer? get _picture => !_call.video || _call.isOver
+      ? null
+      : _call.peers.where((p) => p.connected && !p.cameraOff).firstOrNull;
+
+  void _changed() {
+    if (mounted) {
+      _report();
+      setState(() {});
+    }
     if (!_call.isOver || _closing) return;
     _closing = true;
     Timer(Duration(milliseconds: _call.error == null ? 400 : 2800), () {
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) OngoingCall.instance.close();
     });
   }
 
   @override
   void dispose() {
+    OngoingCall.instance.removeListener(_redraw);
     _call.removeListener(_changed);
     _call.dispose();
     Sounds.instance.inCall = false;
@@ -238,6 +262,21 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (OngoingCall.instance.isSmall) {
+      final peer = _picture;
+      return SmallCall(
+        name: widget.title,
+        status: _status,
+        isMuted: _call.muted,
+        avatar: Avatar(name: widget.title, size: 44, isGroup: true),
+        picture: peer == null
+            ? null
+            : RTCVideoView(peer.view,
+                key: ValueKey(peer.joinId),
+                objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
+        onEnd: _call.isOver ? null : _call.hangUp,
+      );
+    }
     final tiles = [
       _tile(
         key: 'me',
@@ -265,36 +304,43 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
         ),
     ];
     return PopScope(
-      canPop: _call.isOver,
+      // Back puts the call aside, see OngoingCall.handleBack.
+      canPop: false,
       child: Scaffold(
         backgroundColor: _backdrop,
         body: SafeArea(
-          child: Column(
+          child: Stack(
             children: [
-              const SizedBox(height: 14),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: EmojiText(widget.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w600)),
+              Column(
+                children: [
+                  const SizedBox(height: 14),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 64),
+                    child: EmojiText(widget.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w600)),
+                  ),
+                  const SizedBox(height: 3),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: EmojiText(_status,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: Color(0xFFC3CAE0), fontSize: 15)),
+                  ),
+                  const SizedBox(height: 10),
+                  Expanded(child: _grid(tiles)),
+                  const SizedBox(height: 14),
+                  if (!_call.isOver) _buttons(),
+                  const SizedBox(height: 18),
+                ],
               ),
-              const SizedBox(height: 3),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: EmojiText(_status,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                        color: Color(0xFFC3CAE0), fontSize: 15)),
-              ),
-              const SizedBox(height: 10),
-              Expanded(child: _grid(tiles)),
-              const SizedBox(height: 14),
-              if (!_call.isOver) _buttons(),
-              const SizedBox(height: 18),
+              if (!_call.isOver)
+                const Positioned(left: 12, top: 8, child: ShrinkButton()),
             ],
           ),
         ),
