@@ -32,8 +32,7 @@ For iPhone, add these to `ios/Runner/Info.plist`, or the app closes when you pic
 1. Create a project at https://console.firebase.google.com.
 2. In **Authentication**, turn on **Email/Password**.
 3. In **Firestore Database**, create a database in production mode.
-4. Open the **Rules** tab, paste in everything from `firestore.rules`, and publish.
-5. Connect the app (the first command needs Node.js):
+4. Connect the app (the first command needs Node.js):
 
    ```
    npm install -g firebase-tools
@@ -43,6 +42,11 @@ For iPhone, add these to `ios/Runner/Info.plist`, or the app closes when you pic
    ```
 
    This replaces `lib/firebase_options.dart` with your own settings.
+5. Publish the rules and indexes. Friends, call history, mute and archive don't work without them:
+
+   ```
+   firebase deploy --only firestore:rules,firestore:indexes
+   ```
 6. In `lib/config.dart`, change `defaultValue: false` to `defaultValue: true`.
 7. Run the app on two devices, create two accounts, and search for the other username.
 
@@ -65,7 +69,48 @@ Phones on different networks often need a relay to reach each other. Ping uses a
 
 The login is still inside the finished app, as with any app that uses a relay this way, so set a usage limit on the relay account.
 
-Calls only ring while Ping is open, and the demo has no calls.
+The demo has no calls. To hear about calls while Ping is closed, turn on notifications below.
+
+## 4. Turn on notifications
+
+Notifications tell people about messages and calls while Ping is closed, on Android and iPhone. Nothing is sent until you finish these steps. The web version only shows notifications while Ping is open in another tab, if you turn them on in the **Me** tab. Muted chats send none.
+
+### Send them (needed for both)
+
+1. In the Firebase console, move the project to the **Blaze** plan. Cloud Functions don't run without it. It is pay-as-you-go and needs a card, but includes a free monthly allowance. Set a budget alert at the same time: it emails you, but does not stop the spending.
+2. Install the packages, and run the tests:
+
+   ```
+   cd functions
+   npm install
+   npm test
+   cd ..
+   ```
+3. Publish the rules first, then the functions:
+
+   ```
+   firebase deploy --only firestore:rules
+   firebase deploy --only functions
+   ```
+
+   Always use `--only`. A plain `firebase deploy` also tries to publish the functions, and stops with an error if the project is not on Blaze.
+4. Build and install the app again on every phone. Sign in and allow notifications.
+
+### iPhone only
+
+You need a paid Apple Developer account. Without it, Ping still runs on an iPhone, but without notifications.
+
+1. In your Apple Developer account, open **Keys** and create a key with **Apple Push Notifications service**. Download the `.p8` file and keep it out of this folder.
+2. In the Firebase console, open **Project settings**, **Cloud Messaging**, and upload the key to the iPhone app.
+3. Open `ios/Runner.xcworkspace` in Xcode. Under **Runner**, **Signing & Capabilities**, choose your team and add **Push Notifications**.
+4. Test on a real iPhone.
+
+### What to expect
+
+- A call shows a notification that plays the ringtone once (the normal sound on iPhone). Tapping it opens Ping, which then rings as usual. It does not fill a locked screen or keep ringing.
+- Notifications show the name and the start of the message, also on the lock screen, and pass through Google and Apple. Disappearing messages only say "Disappearing message".
+- Unsending a message does not remove a notification that already arrived.
+- A phone that is force-stopped in Android's settings gets nothing until Ping is opened again.
 
 ## How the code is organised
 
@@ -74,13 +119,23 @@ Calls only ring while Ping is open, and the demo has no calls.
 | `lib/services/chat_service.dart` | The list of everything a backend must do |
 | `lib/services/demo_chat_service.dart` | Sample data for the demo |
 | `lib/services/firebase_chat_service.dart` | Real accounts and messages |
+| `lib/services/push.dart` | Saves the phone for notifications, and opens the one you tapped |
+| `functions/` | Sends the notifications, from Cloud Functions |
 | `lib/screens/` | Sign in, chat list, new chat, conversation |
 | `lib/widgets/` | Bubbles, message box, reactions, avatars |
 | `firestore.rules` | Who may read and change what |
+| `firestore.indexes.json` | What Firestore needs to list past calls |
+
+## Put the web app online
+
+```
+flutter build web --release
+firebase deploy --only hosting
+```
 
 ## Before a public launch
 
-- **Notifications:** messages only arrive while the app is open. Alerts need Firebase Cloud Messaging and a Cloud Function.
+- **Notifications:** turn them on with the steps above, and try them on real phones.
 - **Encryption:** chats are private to their members, but not end-to-end encrypted. The Firebase project owner can read them.
 - **Accounts:** add password reset, account deletion, and blocking and reporting. App stores expect these.
 - **Photos:** they are stored inside Firestore and limited to 800 KB. Move them to Firebase Storage as you grow.
