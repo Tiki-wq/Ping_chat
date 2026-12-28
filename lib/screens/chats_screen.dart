@@ -4,7 +4,9 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../alerts.dart';
+import '../drafts.dart';
 import '../models.dart';
+import '../ongoing_call.dart';
 import '../people.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
@@ -87,6 +89,8 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     _callsSub =
         widget.service.calls?.incoming().listen(_ring, onError: (Object _) {});
     Push.instance.tapped.addListener(_openTapped);
+    OngoingCall.instance.addListener(_openTapped);
+    Drafts.instance.addListener(_redraw);
     WidgetsBinding.instance.addPostFrameCallback((_) => _openTapped());
   }
 
@@ -94,6 +98,9 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     Push.instance.tapped.removeListener(_openTapped);
+    OngoingCall.instance.removeListener(_openTapped);
+    Drafts.instance.removeListener(_redraw);
+    _typingOver?.cancel();
     widget.service.blocked.removeListener(_redraw);
     widget.service.friends.removeListener(_friendsChanged);
     _online?.cancel();
@@ -103,6 +110,9 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
   }
 
   Timer? _online;
+
+  /// Redraws once "typing…" is too old to be true.
+  Timer? _typingOver;
   bool _isVisible = true;
   DateTime _leftAt = DateTime.now();
 
@@ -152,10 +162,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     Alerts.instance.show(call.callerName,
         call.video ? 'Incoming video call' : 'Incoming voice call',
         tag: 'call');
-    Navigator.of(context).push(CupertinoPageRoute<void>(
-      fullscreenDialog: true,
-      builder: (_) => IncomingCall(calls: calls, call: call),
-    ));
+    OngoingCall.instance.show(IncomingCall(calls: calls, call: call));
   }
 
   /// Runs on every update of the chat list. This screen stays alive under an
@@ -169,6 +176,10 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     scheduleMicrotask(() {
       if (mounted) widget.chats.value = chats;
     });
+    _typingOver?.cancel();
+    if (chats.any((c) => c.typingNow(_me.id).isNotEmpty)) {
+      _typingOver = Timer(const Duration(seconds: 11), _redraw);
+    }
     _watchStories(chats);
     _ringGroupCalls(chats);
     if (before == null) {
@@ -176,10 +187,14 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     } else {
       final fresh = chats.where((c) =>
           !c.mutedBy.contains(_me.id) &&
+          !c.archivedBy.contains(_me.id) &&
           (now[c.id] ?? 0) > (before[c.id] ?? 0));
       if (fresh.isNotEmpty) Sounds.instance.receive();
       for (final c in fresh) {
-        Alerts.instance.show(c.titleFor(_me.id), c.lastText, tag: c.id);
+        Alerts.instance.show(c.titleFor(_me.id), c.lastText,
+            tag: c.id,
+            onOpen: () => Push.instance.tapped.value =
+                PushTap(to: _me.id, conversationId: c.id, isCall: false));
       }
     }
     return chats;
@@ -210,7 +225,9 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       final call = chat.call;
       if (call == null || !call.isLive || !_rang.add(call.id)) continue;
       final age = DateTime.now().difference(call.startedAt);
-      if (call.startedBy == _me.id || age > const Duration(seconds: 45)) {
+      if (call.startedBy == _me.id ||
+          chat.mutedBy.contains(_me.id) ||
+          age > const Duration(seconds: 45)) {
         continue; // The chat still shows a Join button.
       }
       // Not during a screen update.
@@ -235,7 +252,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     ));
     calls.busy = false;
     if (join != true || !mounted) return;
-    await openGroupCall(context, widget.service, chat, video: call.video);
+    openGroupCall(context, widget.service, chat, video: call.video);
   }
 
   String _nameOf(String userId) {
@@ -358,9 +375,16 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
   void _openTapped() {
     final tap = Push.instance.tapped.value;
     if (tap == null || !mounted) return;
+    if (tap.to != _me.id) {
+      Push.instance.tapped.value = null;
+      return;
+    }
+    // A call goes to its small window. One that still rings stays in front.
+    if ((widget.service.calls?.busy ?? false) &&
+        !OngoingCall.instance.shrink()) {
+      return; // Opens when that call is answered or over.
+    }
     Push.instance.tapped.value = null;
-    // Never covers a call that is ringing or going on.
-    if (tap.to != _me.id || (widget.service.calls?.busy ?? false)) return;
     Route<void>? top;
     Navigator.of(context).popUntil((route) {
       top = route;
@@ -436,7 +460,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                     tooltip: 'New chat',
                     onPressed: _newChat,
                     icon: Icon(CupertinoIcons.square_pencil,
-                        color: AppColors.accent, size: 27),
+                        color: colors.tint, size: 27),
                   ),
                 ],
               ),
@@ -498,7 +522,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                           ScrollViewKeyboardDismissBehavior.onDrag,
                       itemCount: chats.length,
                       separatorBuilder: (_, __) =>
-                          Divider(height: 1, indent: 88, color: colors.divider),
+                          Divider(height: 1, indent: 82, color: colors.divider),
                       itemBuilder: (_, i) => _entered
                           ? _tile(colors, chats[i])
                           : FadeSlideIn(
@@ -516,37 +540,46 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _chips(AppColors colors) => SizedBox(
-        height: 46,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-          children: [
-            for (final show in _Show.values)
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Pressable(
-                  selected: show == _show,
-                  onTap: () => setState(() => _show = show),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 15),
-                    decoration: BoxDecoration(
-                      color: show == _show ? AppColors.accent : colors.field,
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Text(show.label,
-                        style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w600,
-                            color: show == _show ? Colors.white : colors.text)),
+  Widget _chips(AppColors colors) {
+    final archivedUnread = _chats
+        .where(
+            (c) => c.archivedBy.contains(_me.id) && (c.unread[_me.id] ?? 0) > 0)
+        .length;
+    return SizedBox(
+      height: 46,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+        children: [
+          for (final show in _Show.values)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Pressable(
+                selected: show == _show,
+                onTap: () => setState(() => _show = show),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  alignment: Alignment.center,
+                  padding: const EdgeInsets.symmetric(horizontal: 15),
+                  decoration: BoxDecoration(
+                    color: show == _show ? AppColors.accent : colors.field,
+                    borderRadius: BorderRadius.circular(18),
                   ),
+                  child: Text(
+                      show == _Show.archived && archivedUnread > 0
+                          ? '${show.label}  $archivedUnread'
+                          : show.label,
+                      style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: show == _show ? Colors.white : colors.text)),
                 ),
               ),
-          ],
-        ),
-      );
+            ),
+        ],
+      ),
+    );
+  }
 
   /// Scrolls, so that swiping down works here too.
   Widget _notice(AppColors colors, String text) => CustomScrollView(
@@ -571,6 +604,8 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     final unread = c.unread[_me.id] ?? 0;
     final typing = c.typingNow(_me.id).isNotEmpty;
 
+    final draft = unread > 0 ? '' : Drafts.instance.of(c.id);
+
     var preview = c.lastText.isEmpty ? 'New group' : c.lastText;
     if (c.lastText.isNotEmpty) {
       if (c.lastSenderId == _me.id) {
@@ -585,18 +620,9 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       onLongPress: () => _chatMenu(c),
       onSecondaryTap: () => _chatMenu(c),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(6, 10, 16, 10),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
         child: Row(
           children: [
-            SizedBox(
-              width: 16,
-              child: unread == 0
-                  ? null
-                  : Icon(Icons.circle,
-                      size: 11,
-                      color: AppColors.accent,
-                      semanticLabel: 'Unread'),
-            ),
             Avatar.chat(c, _me.id, size: 54),
             const SizedBox(width: 12),
             Expanded(
@@ -637,21 +663,49 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                     ],
                   ),
                   const SizedBox(height: 2),
-                  EmojiText(
-                    typing ? 'typing…' : preview,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 15,
-                      height: 1.3,
-                      color: typing
-                          ? AppColors.accent
-                          : unread > 0
-                              ? colors.text
-                              : colors.secondary,
-                      fontWeight:
-                          unread > 0 ? FontWeight.w600 : FontWeight.w400,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: EmojiText(
+                          typing
+                              ? 'typing…'
+                              : draft.isEmpty
+                                  ? preview
+                                  : 'Draft: $draft',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15,
+                            height: 1.3,
+                            color: typing
+                                ? colors.tint
+                                : unread > 0
+                                    ? colors.text
+                                    : colors.secondary,
+                            fontWeight:
+                                unread > 0 ? FontWeight.w600 : FontWeight.w400,
+                          ),
+                        ),
+                      ),
+                      if (unread > 0)
+                        Container(
+                          margin: const EdgeInsets.only(left: 10),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          constraints: const BoxConstraints(minWidth: 23),
+                          decoration: BoxDecoration(
+                            color: AppColors.accent,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(unread > 99 ? '99+' : '$unread',
+                              textAlign: TextAlign.center,
+                              semanticsLabel: '$unread unread',
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700)),
+                        ),
+                    ],
                   ),
                 ],
               ),

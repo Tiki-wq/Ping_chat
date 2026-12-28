@@ -98,10 +98,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
         await copyProfileLink(context, user.username);
       case 'block':
         isBlocked
-            ? await _service.unblock(user.id)
+            ? await _unblock(user.id)
             : await askToBlock(context, _service, user);
       case 'report':
         await askToReport(context, _service, user: user, conversationId: '');
+    }
+  }
+
+  Future<void> _unblock(String id) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await _service.unblock(id);
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text('That did not go through. Please try again.')));
     }
   }
 
@@ -130,7 +140,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: BigButton('Unblock',
-                      quiet: true, onTap: () => _service.unblock(user.id)),
+                      quiet: true, onTap: () => _unblock(user.id)),
                 )
               else if (user.id != _service.me?.id)
                 Padding(

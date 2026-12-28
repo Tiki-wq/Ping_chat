@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import '../people.dart';
 import '../seen_stories.dart';
 import '../theme.dart';
 import 'emoji_text.dart';
@@ -32,7 +33,7 @@ class StoryRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: SeenStories.instance,
+      listenable: Listenable.merge([SeenStories.instance, People.instance]),
       builder: (context, _) => _row(AppColors.of(context)),
     );
   }

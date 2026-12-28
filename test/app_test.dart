@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ping_chat/appearance.dart';
 import 'package:ping_chat/chat_themes.dart';
+import 'package:ping_chat/drafts.dart';
 import 'package:ping_chat/main.dart';
 import 'package:ping_chat/models.dart';
 import 'package:ping_chat/screens/profile_screen.dart';
@@ -11,6 +12,7 @@ import 'package:ping_chat/services/chat_service.dart';
 import 'package:ping_chat/services/demo_chat_service.dart';
 import 'package:ping_chat/theme.dart';
 import 'package:ping_chat/wallpapers.dart';
+import 'package:ping_chat/widgets/composer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -180,6 +182,45 @@ void main() {
     final all = await latestOf(tester, service, 'group_project');
     expect(all.map((m) => m.text), contains('And come early if you can'));
     await close(tester);
+  });
+
+  testWidgets('keeps what you typed, and shows it in the list', (tester) async {
+    await open(tester);
+    await tester.tap(find.text('Amina Bello'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'See you at');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Draft: See you at'), findsOneWidget);
+    await tester.tap(find.text('Amina Bello'));
+    await tester.pumpAndSettle();
+    expect(find.text('See you at'), findsOneWidget);
+    await close(tester);
+    Drafts.instance.clear();
+  });
+
+  testWidgets('changing a message brings your draft back', (tester) async {
+    final node = FocusNode();
+    Future<void> show(Message? editing) => tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+            body: Composer(
+              onSend: (_) {},
+              onTyping: (_) {},
+              focusNode: node,
+              editing: editing,
+            ),
+          ),
+        ));
+    await show(null);
+    await tester.enterText(find.byType(TextField), 'half a thought');
+    await show(Message(
+        id: 'm', senderId: 'me', text: 'old words', sentAt: DateTime.now()));
+    expect(find.widgetWithText(TextField, 'old words'), findsOneWidget);
+    await show(null);
+    expect(find.text('half a thought'), findsOneWidget);
+    await close(tester);
+    node.dispose();
   });
 
   testWidgets('your own background is saved for one chat', (tester) async {

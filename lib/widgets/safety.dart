@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import '../ongoing_call.dart';
 import '../services/chat_service.dart';
 import 'emoji_text.dart';
 import 'menu.dart';
@@ -29,6 +30,7 @@ Future<void> askToBlock(
   if (!sure) return;
   try {
     await service.block(user);
+    if (OngoingCall.instance.withUser == user.id) OngoingCall.instance.end();
     messenger
         .showSnackBar(SnackBar(content: EmojiText('${user.name} is blocked.')));
   } catch (_) {

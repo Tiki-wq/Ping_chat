@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
@@ -32,7 +32,9 @@ class People extends ChangeNotifier {
     try {
       _groupPhotos[key] = await _loadGroupPhoto?.call(id);
       notifyListeners();
-    } catch (_) {}
+    } catch (_) {
+      _later(() => _groupPhotos.remove(key));
+    }
   }
 
   /// Call when somebody signs in.
@@ -65,7 +67,14 @@ class People extends ChangeNotifier {
       final user = await _load?.call(userId);
       if (user != null) put(user);
     } catch (_) {
-      // The coloured circle with initials is shown instead.
+      // The coloured circle with initials is shown for now.
+      if (!_known.containsKey(userId)) _later(() => _asked.remove(userId));
     }
   }
+
+  /// Something failed to load, so it can be asked for again in a while.
+  void _later(VoidCallback forget) => Timer(const Duration(seconds: 8), () {
+        forget();
+        notifyListeners();
+      });
 }

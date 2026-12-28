@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart'
     show RTCVideoView, RTCVideoViewObjectFit;
 
+import '../ongoing_call.dart';
 import '../services/call_service.dart';
 import '../services/call_session.dart';
 import '../sounds.dart';
@@ -15,6 +16,7 @@ import '../widgets/emoji_text.dart';
 import '../widgets/audio_sheet.dart';
 import '../widgets/avatar.dart';
 import '../widgets/call_effects.dart';
+import '../widgets/call_window.dart';
 import '../widgets/menu.dart';
 import '../widgets/motion.dart';
 
@@ -64,6 +66,8 @@ class _CallScreenState extends State<CallScreen> {
     super.initState();
     widget.calls.busy = true;
     Sounds.instance.inCall = true;
+    OngoingCall.instance.attach(hangUp: _call.hangUp, withUser: widget.userId);
+    OngoingCall.instance.addListener(_redraw);
     _call.addListener(_changed);
     _reactionSub = _call.reactions.listen((reaction) {
       if (mounted && _floating.length < 12) {
@@ -79,7 +83,20 @@ class _CallScreenState extends State<CallScreen> {
     } else {
       _call.call();
     }
+    _report();
   }
+
+  void _redraw() {
+    if (mounted) setState(() {});
+  }
+
+  void _report() => OngoingCall.instance.update(
+        canShrink: _call.phase != CallPhase.incoming && !_call.isOver,
+        hasPicture: _showPicture,
+      );
+
+  bool get _showPicture =>
+      _hasVideo && (!_call.otherCameraOff || _call.otherSharing);
 
   bool get _hasVideo => _call.video && _call.phase == CallPhase.connected;
 
@@ -162,13 +179,16 @@ class _CallScreenState extends State<CallScreen> {
     } else if (_call.phase != CallPhase.incoming) {
       Sounds.instance.stopRinging();
     }
-    if (mounted) setState(() {});
+    if (mounted) {
+      _report();
+      setState(() {});
+    }
     if (!_call.isOver || _closing) return;
     _closing = true;
     widget.onFinished?.call(_call);
     // Leave the reason on screen long enough to read.
     Timer(Duration(milliseconds: _call.error == null ? 700 : 4500), () {
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) OngoingCall.instance.close();
     });
   }
 
@@ -177,6 +197,7 @@ class _CallScreenState extends State<CallScreen> {
     _clock?.cancel();
     _hide?.cancel();
     _reactionSub?.cancel();
+    OngoingCall.instance.removeListener(_redraw);
     _call.removeListener(_changed);
     _call.dispose();
     Sounds.instance.stopRinging();
@@ -207,14 +228,29 @@ class _CallScreenState extends State<CallScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (OngoingCall.instance.isSmall) {
+      return SmallCall(
+        name: widget.name,
+        status: _status,
+        isMuted: _call.muted,
+        avatar: Avatar(name: widget.name, size: 44, userId: widget.userId),
+        picture: _showPicture
+            ? RTCVideoView(_call.remoteView,
+                objectFit: _call.otherSharing
+                    ? RTCVideoViewObjectFit.RTCVideoViewObjectFitContain
+                    : RTCVideoViewObjectFit.RTCVideoViewObjectFitCover)
+            : null,
+        onEnd: _call.isOver ? null : _call.hangUp,
+      );
+    }
     final hasVideo = _hasVideo;
-    final showPicture =
-        hasVideo && (!_call.otherCameraOff || _call.otherSharing);
+    final showPicture = _showPicture;
     final ringing = _call.phase == CallPhase.incoming ||
         _call.phase == CallPhase.starting ||
         _call.phase == CallPhase.ringing;
     return PopScope(
-      canPop: _call.isOver,
+      // Back puts the call aside, see OngoingCall.handleBack.
+      canPop: false,
       child: Scaffold(
         backgroundColor: const Color(0xFF0E1224),
         body: Stack(
@@ -235,11 +271,16 @@ class _CallScreenState extends State<CallScreen> {
                 ),
               ),
             // Above the picture, because browsers don't pass taps through it.
-            if (hasVideo)
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _toggleControls,
-              ),
+            // Swiping down puts the call aside.
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: hasVideo ? _toggleControls : null,
+              onVerticalDragEnd: (d) {
+                if ((d.primaryVelocity ?? 0) > 300) {
+                  OngoingCall.instance.shrink();
+                }
+              },
+            ),
             if (showPicture)
               IgnorePointer(
                 child: AnimatedOpacity(
@@ -326,6 +367,16 @@ class _CallScreenState extends State<CallScreen> {
                 ),
               ),
             ),
+            if (_call.phase != CallPhase.incoming &&
+                !_call.isOver &&
+                _showControls)
+              const SafeArea(
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: Padding(
+                      padding: EdgeInsets.all(12), child: ShrinkButton()),
+                ),
+              ),
             if (_call.video &&
                 !_call.isOver &&
                 (!_call.cameraOff || _call.sharingScreen) &&
@@ -483,12 +534,17 @@ class CallBar extends StatelessWidget {
           borderRadius: BorderRadius.circular(32),
           border: Border.all(color: const Color(0x26FFFFFF)),
         ),
-        child: Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 12,
-          runSpacing: 12,
-          children: children,
-        ),
+        child: LayoutBuilder(builder: (context, box) {
+          // Closer together on a small phone, so they stay in one row.
+          final each = (box.maxWidth / children.length).clamp(58.0, 70.0);
+          return Wrap(
+            alignment: WrapAlignment.center,
+            runSpacing: 12,
+            children: [
+              for (final child in children) SizedBox(width: each, child: child),
+            ],
+          );
+        }),
       );
 }
 
@@ -560,8 +616,11 @@ class CallButton extends StatelessWidget {
                   size: 25, color: on ? const Color(0xFF11162A) : Colors.white),
             ),
             const SizedBox(height: 7),
-            Text(label,
-                style: const TextStyle(color: Colors.white, fontSize: 13)),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(label,
+                  style: const TextStyle(color: Colors.white, fontSize: 13)),
+            ),
           ],
         ),
       ),

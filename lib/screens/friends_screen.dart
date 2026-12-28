@@ -26,7 +26,7 @@ class FriendsScreen extends StatefulWidget {
 }
 
 class _FriendsScreenState extends State<FriendsScreen> {
-  static const _hiddenKey = 'quick_add_hidden';
+  late final _hiddenKey = 'quick_add_hidden_${widget.service.me?.id}';
 
   List<Suggestion>? _quickAdd;
   Set<String> _hidden = {};
@@ -40,6 +40,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
   Timer? _debounce;
   int _searchId = 0;
   bool _searchFailed = false;
+  bool _searching = false;
 
   ChatService get _service => widget.service;
 
@@ -103,7 +104,10 @@ class _FriendsScreenState extends State<FriendsScreen> {
   }
 
   void _search(String value) {
-    setState(() => _query = value.trim());
+    setState(() {
+      _query = value.trim();
+      _searching = true;
+    });
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 300), () async {
       final id = ++_searchId;
@@ -112,10 +116,14 @@ class _FriendsScreenState extends State<FriendsScreen> {
         if (!mounted || id != _searchId) return;
         setState(() {
           _results = found;
-          _searchFailed = false;
+          _searchFailed = _searching = false;
         });
       } catch (_) {
-        if (mounted && id == _searchId) setState(() => _searchFailed = true);
+        if (!mounted || id != _searchId) return;
+        setState(() {
+          _searchFailed = true;
+          _searching = false;
+        });
       }
     });
   }
@@ -217,7 +225,12 @@ class _FriendsScreenState extends State<FriendsScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         children: [
-          if (_searchFailed)
+          if (_searching && _results.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: CupertinoActivityIndicator(),
+            )
+          else if (_searchFailed)
             _note(colors, 'Search failed. Check your connection.')
           else if (_results.isEmpty)
             _note(colors, 'Nobody found with that username.'),

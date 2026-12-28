@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
@@ -95,7 +97,7 @@ class _SearchScreenState extends State<SearchScreen> {
         titleSpacing: 0,
         leading: IconButton(
           tooltip: 'Back',
-          icon: Icon(CupertinoIcons.back, color: AppColors.accent, size: 30),
+          icon: Icon(CupertinoIcons.back, color: colors.tint, size: 30),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Padding(
@@ -243,7 +245,7 @@ class _AroundMessage extends StatelessWidget {
         centerTitle: true,
         leading: IconButton(
           tooltip: 'Back',
-          icon: Icon(CupertinoIcons.back, color: AppColors.accent, size: 30),
+          icon: Icon(CupertinoIcons.back, color: colors.tint, size: 30),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(dayLabel(messages[index].sentAt),
@@ -303,7 +305,7 @@ class _AroundMessage extends StatelessWidget {
           ),
           ConstrainedBox(
             constraints: BoxConstraints(
-                maxWidth: MediaQuery.sizeOf(context).width * 0.74),
+                maxWidth: min(MediaQuery.sizeOf(context).width * 0.74, 520)),
             child: MessageBubble(
               message: message,
               isMine: isMine,

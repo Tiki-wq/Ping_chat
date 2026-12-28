@@ -43,16 +43,16 @@ class _ForwardScreenState extends State<ForwardScreen> {
     final m = widget.message;
     final draft =
         Draft(text: m.text, image: m.image, sticker: m.sticker, gif: m.gif);
-    var sent = 0;
-    for (final chat in _chosen.values.toList()) {
-      try {
-        await widget.service.sendMessage(chat, draft);
-        _chosen.remove(chat.id);
-        sent++;
-      } catch (_) {
-        // For example a chat with somebody who blocked you.
-      }
-    }
+    final chats = _chosen.values.toList();
+    await Future.wait([
+      for (final chat in chats)
+        widget.service
+            .sendMessage(chat, draft)
+            // Without a connection it stays queued and is sent later.
+            .timeout(const Duration(seconds: 4), onTimeout: () {})
+            .then((_) => _chosen.remove(chat.id), onError: (Object _) => null),
+    ]);
+    final sent = chats.length - _chosen.length;
     if (!mounted) return;
     if (_chosen.isEmpty) {
       navigator.pop(sent);
@@ -87,6 +87,17 @@ class _ForwardScreenState extends State<ForwardScreen> {
             for (final c in snapshot.data ?? const <Conversation>[])
               if (c.isGroup || c.lastText.isNotEmpty) c,
           ];
+          if (snapshot.hasError || !snapshot.hasData || chats.isEmpty) {
+            return Center(
+              child: !snapshot.hasError && !snapshot.hasData
+                  ? const CupertinoActivityIndicator()
+                  : Text(
+                      snapshot.hasError
+                          ? 'Could not load your chats.'
+                          : 'No chats to forward to yet.',
+                      style: TextStyle(fontSize: 16, color: colors.secondary)),
+            );
+          }
           return ListView(
             children: [
               for (final chat in chats)
