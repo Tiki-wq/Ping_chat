@@ -41,6 +41,10 @@ class AppColors {
   /// True for the softer dark mode that isn't fully black.
   static bool dim = false;
 
+  /// The accent for text and icons, lighter on dark pages so it stays easy to
+  /// read.
+  Color get tint => isDark ? Color.lerp(accent, Colors.white, 0.35)! : accent;
+
   static Color get accent => chosen.main;
   static const Color danger = Color(0xFFE5383B);
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -5,8 +7,10 @@ import 'package:flutter/material.dart';
 import 'alerts.dart';
 import 'appearance.dart';
 import 'config.dart';
+import 'drafts.dart';
 import 'firebase_options.dart';
 import 'models.dart';
+import 'ongoing_call.dart';
 import 'screens/auth_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/splash_screen.dart';
@@ -16,6 +20,7 @@ import 'services/firebase_chat_service.dart';
 import 'sounds.dart';
 import 'theme.dart';
 import 'wallpapers.dart';
+import 'widgets/call_window.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -63,8 +68,7 @@ class _PingStartState extends State<PingStart> {
     if (_error != null) setState(() => _error = null);
     try {
       // A stuck connection should not leave people on the splash.
-      final service =
-          await widget.load().timeout(const Duration(seconds: 25));
+      final service = await widget.load().timeout(const Duration(seconds: 25));
       if (mounted) setState(() => _service = service);
     } catch (_) {
       if (mounted) {
@@ -92,11 +96,35 @@ class PingApp extends StatefulWidget {
   State<PingApp> createState() => _PingAppState();
 }
 
-class _PingAppState extends State<PingApp> {
+class _PingAppState extends State<PingApp> with WidgetsBindingObserver {
   late final Stream<AppUser?> _auth = widget.service.authChanges;
 
   /// From an invite link, such as ?add=amina.
   final String? _addUsername = kIsWeb ? Uri.base.queryParameters['add'] : null;
+
+  StreamSubscription<AppUser?>? _signedOut;
+
+  @override
+  void initState() {
+    super.initState();
+    // Before the pages below do the same, so a call gets the back button first.
+    WidgetsBinding.instance.addObserver(this);
+    _signedOut = widget.service.authChanges.listen((user) {
+      if (user != null) return;
+      OngoingCall.instance.end();
+      Drafts.instance.clear();
+    }, onError: (Object _) {});
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _signedOut?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Future<bool> didPopRoute() async => OngoingCall.instance.handleBack();
 
   @override
   Widget build(BuildContext context) {
@@ -108,6 +136,7 @@ class _PingAppState extends State<PingApp> {
         debugShowCheckedModeBanner: false,
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
+        builder: (_, child) => CallHost(child: child!),
         home: StreamBuilder<AppUser?>(
           stream: _auth,
           initialData: widget.service.me,

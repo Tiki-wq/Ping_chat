@@ -4,4 +4,5 @@ bool get alertsAllowed => false;
 
 Future<bool> askForAlerts() async => false;
 
-void showAlert(String title, String text, String tag) {}
+void showAlert(
+    String title, String text, String tag, void Function()? onOpen) {}

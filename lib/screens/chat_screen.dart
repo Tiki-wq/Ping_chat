@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/cupertino.dart';
@@ -6,9 +7,11 @@ import 'package:flutter/material.dart';
 
 import '../chat_themes.dart';
 import '../models.dart';
-import '../services/call_session.dart';
+import '../drafts.dart';
+import '../ongoing_call.dart';
 import '../services/chat_service.dart';
 import '../sounds.dart';
+import '../start_call.dart';
 import '../theme.dart';
 import '../widgets/emoji_text.dart';
 import '../time_format.dart';
@@ -17,7 +20,6 @@ import '../wallpapers.dart';
 import '../widgets/avatar.dart';
 import '../widgets/composer.dart';
 import '../widgets/message_actions.dart';
-import '../widgets/menu.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/motion.dart';
 import '../widgets/pull_to_refresh.dart';
@@ -25,7 +27,6 @@ import '../widgets/pop_in.dart';
 import '../widgets/safety.dart';
 import '../widgets/swipe_to_reply.dart';
 import '../widgets/typing_dots.dart';
-import 'call_screen.dart';
 import 'chat_info_screen.dart';
 import 'forward_screen.dart';
 import 'group_call_screen.dart';
@@ -72,6 +73,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// True after scrolling up a good way.
   bool _isFar = false;
 
+  /// Messages that came in while you were up there.
+  int _newBelow = 0;
+
+  /// False while another page covers this chat.
+  bool _isOnTop = true;
+
   @override
   void initState() {
     super.initState();
@@ -79,9 +86,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _scroll.addListener(_loadOlder);
     _scroll.addListener(() {
       final far = _scroll.position.pixels > 500;
-      if (far != _isFar) setState(() => _isFar = far);
+      if (far == _isFar) return;
+      setState(() {
+        _isFar = far;
+        if (!far) _newBelow = 0;
+      });
     });
     widget.service.blocked.addListener(_redraw);
+    OngoingCall.instance.addListener(_markRead);
     _conversationSub = widget.service
         .conversation(widget.conversationId)
         .listen((conversation) {
@@ -117,11 +129,21 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     VoicePlayer.instance.stop();
     _presenceSub?.cancel();
     widget.service.blocked.removeListener(_redraw);
+    OngoingCall.instance.removeListener(_markRead);
     _conversationSub?.cancel();
     _messagesSub?.cancel();
     _scroll.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final wasOnTop = _isOnTop;
+    _isOnTop = ModalRoute.isCurrentOf(context) ?? true;
+    // Not during a screen update.
+    if (_isOnTop && !wasOnTop) scheduleMicrotask(_markRead);
   }
 
   @override
@@ -168,6 +190,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       // messages loaded by scrolling up come after it.
       for (final m in messages.takeWhile((m) => !known.contains(m.id))) {
         _arrived[m.id] = DateTime.now();
+        if (_isFar && m.senderId != _myId) _newBelow++;
       }
     }
     setState(() {
@@ -193,8 +216,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _listenToMessages();
   }
 
-  /// Only counts as read while the app is actually on screen.
+  /// Only counts as read while this chat is actually on screen.
   void _markRead() {
+    final call = OngoingCall.instance;
+    if (!mounted || !_isOnTop || (call.isActive && !call.isSmall)) return;
     final state = WidgetsBinding.instance.lifecycleState;
     if (state != null && state != AppLifecycleState.resumed) return;
     if ((_conversation?.unread[_myId] ?? 0) == 0) return;
@@ -245,43 +270,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void _call({required bool video}) {
     final conversation = _conversation;
     final calls = widget.service.calls;
-    if (conversation == null || calls == null || calls.busy) return;
+    if (conversation == null || calls == null) return;
+    if (calls.busy) {
+      // Only one call at a time, so this shows the one you are in.
+      OngoingCall.instance.expand();
+      return;
+    }
     VoicePlayer.instance.stop();
     if (conversation.isGroup) {
       _focus.unfocus();
       openGroupCall(context, widget.service, conversation, video: video);
       return;
     }
-    calls.busy = true;
     _focus.unfocus();
-    final session = CallSession.outgoing(
-      calls: calls,
-      video: video,
-      conversationId: conversation.id,
-      calleeId: conversation.othersThan(_myId).first,
-    );
-    Navigator.of(context).push(CupertinoPageRoute<void>(
-      fullscreenDialog: true,
-      builder: (_) => CallScreen(
-        calls: calls,
-        session: session,
-        name: conversation.titleFor(_myId),
-        userId: conversation.othersThan(_myId).first,
-        onFinished: (call) {
-          if (!call.wasPlaced) return;
-          // Leave a note in the chat, which also shows a missed call.
-          final kind = video ? 'video' : 'voice';
-          final length = call.length;
-          _run(widget.service.sendMessage(
-              conversation,
-              Draft(
-                  text: length == null
-                      ? '📞 Missed $kind call'
-                      : '📞 ${video ? 'Video' : 'Voice'} call, '
-                          '${callLength(length)}')));
-        },
-      ),
-    ));
+    startCall(widget.service, conversation, video: video);
   }
 
   /// The menu takes the focus back while it closes, so wait for that.
@@ -355,7 +357,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           duration: const Duration(milliseconds: 220),
           curve: _isFar ? Curves.easeOutBack : Curves.easeIn,
           child: Pressable(
-            label: 'Go to the latest message',
+            label: _newBelow == 0
+                ? 'Go to the latest message'
+                : 'Go to $_newBelow new messages',
             onTap: () => _scroll.animateTo(0,
                 duration: const Duration(milliseconds: 350),
                 curve: Curves.easeOutCubic),
@@ -369,8 +373,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   BoxShadow(color: Color(0x33000000), blurRadius: 12),
                 ],
               ),
-              child: Icon(CupertinoIcons.chevron_down,
-                  size: 20, color: iconTint(colors)),
+              child: Badge(
+                isLabelVisible: _newBelow > 0,
+                backgroundColor: AppColors.danger,
+                textColor: Colors.white,
+                label: Text(_newBelow > 99 ? '99+' : '$_newBelow'),
+                child: Icon(CupertinoIcons.chevron_down,
+                    size: 20, color: colors.tint),
+              ),
             ),
           ),
         ),
@@ -423,7 +433,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         shape: Border(bottom: BorderSide(color: colors.divider)),
         leading: IconButton(
           tooltip: 'Back',
-          icon: Icon(CupertinoIcons.back, color: AppColors.accent, size: 30),
+          icon: Icon(CupertinoIcons.back, color: colors.tint, size: 30),
           onPressed: () => Navigator.of(context).pop(),
         ),
         actions: [
@@ -433,14 +443,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             IconButton(
               tooltip: 'Voice call',
               onPressed: () => _call(video: false),
-              icon:
-                  Icon(CupertinoIcons.phone, color: AppColors.accent, size: 25),
+              icon: Icon(CupertinoIcons.phone, color: colors.tint, size: 25),
             ),
             IconButton(
               tooltip: 'Video call',
               onPressed: () => _call(video: true),
               icon: Icon(CupertinoIcons.video_camera,
-                  color: AppColors.accent, size: 31),
+                  color: colors.tint, size: 31),
             ),
           ],
         ],
@@ -523,9 +532,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   const TypingDots(),
                   if (conversation!.isGroup) ...[
                     const SizedBox(width: 8),
-                    EmojiText(typing.map(_nameOf).join(', '),
-                        style:
-                            TextStyle(fontSize: 13, color: colors.secondary)),
+                    Flexible(
+                      child: EmojiText(typing.map(_nameOf).join(', '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style:
+                              TextStyle(fontSize: 13, color: colors.secondary)),
+                    ),
                   ],
                 ],
               ),
@@ -534,6 +547,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             _blockedBar(colors, otherId!, blockedName)
           else
             Composer(
+              draft: Drafts.instance.of(widget.conversationId),
+              onDraft: (text) =>
+                  Drafts.instance.save(widget.conversationId, text),
               focusNode: _focus,
               onSend: _send,
               onTyping: (value) => _run(
@@ -719,7 +735,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   ),
                 ConstrainedBox(
                   constraints: BoxConstraints(
-                      maxWidth: MediaQuery.sizeOf(context).width * 0.74),
+                      maxWidth:
+                          min(MediaQuery.sizeOf(context).width * 0.74, 520)),
                   child: PopIn(
                     animate: isNew,
                     alignment:

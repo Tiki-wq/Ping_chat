@@ -272,7 +272,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
         surfaceTintColor: Colors.transparent,
         leading: IconButton(
           tooltip: 'Back',
-          icon: Icon(CupertinoIcons.back, color: AppColors.accent, size: 30),
+          icon: Icon(CupertinoIcons.back, color: colors.tint, size: 30),
           onPressed: () => Navigator.of(context).pop(),
         ),
       ),

@@ -15,7 +15,7 @@ Future<bool> askForAlerts() async {
   return answer.toDart == 'granted';
 }
 
-void showAlert(String title, String text, String tag) {
+void showAlert(String title, String text, String tag, void Function()? onOpen) {
   if (web.document.visibilityState == 'visible' && web.document.hasFocus()) {
     return;
   }
@@ -26,6 +26,7 @@ void showAlert(String title, String text, String tag) {
             body: text, tag: tag, icon: 'icons/Icon-192.png'));
     note.onclick = (web.Event _) {
       web.window.focus();
+      onOpen?.call();
       note.close();
     }.toJS;
   } catch (_) {

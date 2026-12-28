@@ -105,7 +105,12 @@ class CallSession extends ChangeNotifier {
   }
 
   /// Closes an incoming call if the caller gives up before it is answered.
-  void watchIncoming() => _watch();
+  void watchIncoming() {
+    _watch();
+    // The caller's phone may have died, and then nobody else would stop it.
+    _ringTimer =
+        Timer(_ringFor + const Duration(seconds: 10), () => _finish('missed'));
+  }
 
   Future<void> call() => _guard(() async {
         await _prepare();
@@ -114,12 +119,18 @@ class CallSession extends ChangeNotifier {
         _useChannel(
             await _peer!.createDataChannel('ping', rtc.RTCDataChannelInit()));
         final offer = await _peer!.createOffer({});
-        final id = await calls.create(
+        final creating = calls.create(
           conversationId: conversationId!,
           calleeId: calleeId!,
           video: video,
           offer: {'sdp': offer.sdp, 'type': offer.type},
         );
+        final id =
+            await creating.timeout(const Duration(seconds: 15), onTimeout: () {
+          // If it still gets through later, it must not ring.
+          creating.then((late) => calls.finish(late, 'missed')).ignore();
+          throw TimeoutException('No answer from the server');
+        });
         _callId = id;
         if (isOver) {
           await calls.finish(id, 'missed'); // Hung up while still starting.
@@ -133,6 +144,7 @@ class CallSession extends ChangeNotifier {
       });
 
   Future<void> accept() => _guard(() async {
+        _ringTimer?.cancel();
         _set(CallPhase.connecting);
         _giveUpSoon();
         await _prepare();
@@ -143,7 +155,16 @@ class CallSession extends ChangeNotifier {
         final answer = await _peer!.createAnswer({});
         await _peer!.setLocalDescription(answer);
         if (isOver) return;
-        await calls.accept(_callId!, {'sdp': answer.sdp, 'type': answer.type});
+        try {
+          await calls
+              .accept(_callId!, {'sdp': answer.sdp, 'type': answer.type});
+        } on FirebaseException catch (e) {
+          if (e.code != 'permission-denied') rethrow;
+          // Answered on another device, which must not lose the call.
+          error = 'This call was already answered or is over.';
+          await _finish(null);
+          return;
+        }
         _listenForCandidates();
       });
 
@@ -177,7 +198,9 @@ class CallSession extends ChangeNotifier {
               : 'Allow the microphone${video ? ' and camera' : ''} to call.')
           : text.contains('NotFound')
               ? 'No microphone${video ? ' or camera' : ''} found.'
-              : 'The call could not start. Please try again.';
+              : e is TimeoutException || text.contains('unavailable')
+                  ? 'No connection. Please try again.'
+                  : 'The call could not start. Please try again.';
       await _finish('ended');
     }
   }
@@ -198,6 +221,10 @@ class CallSession extends ChangeNotifier {
     if (video) localView.srcObject = stream;
 
     final peer = await rtc.createPeerConnection({'iceServers': iceServers});
+    if (isOver) {
+      await peer.close();
+      return;
+    }
     _peer = peer;
     peer.onIceCandidate = (candidate) {
       final id = _callId;
@@ -249,6 +276,12 @@ class CallSession extends ChangeNotifier {
       if (call == null || call.isOver) {
         if (call?.status == 'declined') error = 'Call declined';
         await _finish(null);
+        return;
+      }
+      if (_incoming != null &&
+          phase == CallPhase.incoming &&
+          call.status == 'accepted') {
+        await _finish(null); // You answered on another device.
         return;
       }
       final answer = call.answer;
@@ -354,20 +387,21 @@ class CallSession extends ChangeNotifier {
     final stream = _localStream;
     final sender = _audioSender;
     if (stream == null || sender == null) return false;
+    rtc.MediaStream? fresh;
     try {
-      final fresh = await rtc.navigator.mediaDevices.getUserMedia({
+      fresh = await rtc.navigator.mediaDevices.getUserMedia({
         'audio': {
           'deviceId': {'exact': deviceId}
         },
         'video': false,
       });
       final track = fresh.getAudioTracks().first;
+      track.enabled = !muted;
+      if (!isOver) await sender.replaceTrack(track);
       if (isOver) {
-        await track.stop();
+        _stop(fresh);
         return false;
       }
-      track.enabled = !muted;
-      await sender.replaceTrack(track);
       for (final old in stream.getAudioTracks()) {
         await stream.removeTrack(old);
         await old.stop();
@@ -375,6 +409,7 @@ class CallSession extends ChangeNotifier {
       await stream.addTrack(track);
       return true;
     } catch (_) {
+      if (fresh != null) _stop(fresh);
       return false;
     }
   }
@@ -387,8 +422,9 @@ class CallSession extends ChangeNotifier {
     }
     final sender = _videoSender;
     if (sender == null) return false;
+    rtc.MediaStream? screen;
     try {
-      final screen = await rtc.navigator.mediaDevices
+      screen = await rtc.navigator.mediaDevices
           .getDisplayMedia({'video': true, 'audio': false});
       final track = screen.getVideoTracks().first;
       if (isOver) {
@@ -397,13 +433,16 @@ class CallSession extends ChangeNotifier {
       }
       // The browser has its own "Stop sharing" button.
       track.onEnded = () => _stopScreen().ignore();
+      _screen = screen; // So that hanging up now also stops it.
       await sender.replaceTrack(track);
-      _screen = screen;
+      if (isOver || _screen == null) return false;
       sharingScreen = true;
       _sendState();
       _changed();
       return true;
     } catch (_) {
+      _screen = null;
+      if (screen != null) _stop(screen);
       return false;
     }
   }

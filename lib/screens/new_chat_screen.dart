@@ -40,6 +40,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
   String _query = '';
   Timer? _debounce;
   int _searchId = 0;
+  bool _searching = false;
   bool _busy = false;
   String? _error;
 
@@ -51,7 +52,10 @@ class _NewChatScreenState extends State<NewChatScreen> {
   }
 
   void _queryChanged(String value) {
-    setState(() => _query = value);
+    setState(() {
+      _query = value;
+      _searching = true;
+    });
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 300), _search);
   }
@@ -63,11 +67,15 @@ class _NewChatScreenState extends State<NewChatScreen> {
       if (!mounted || id != _searchId) return;
       setState(() {
         _results = results;
+        _searching = false;
         _error = null;
       });
     } catch (_) {
       if (mounted && id == _searchId) {
-        setState(() => _error = 'Search failed. Check your connection.');
+        setState(() {
+          _searching = false;
+          _error = 'Search failed. Check your connection.';
+        });
       }
     }
   }
@@ -198,10 +206,19 @@ class _NewChatScreenState extends State<NewChatScreen> {
                       fontWeight: FontWeight.w600, color: colors.secondary)),
             ),
           Expanded(
-            child: ListView.builder(
-              itemCount: people.length,
-              itemBuilder: (_, i) => _person(colors, people[i]),
-            ),
+            child: searching && people.isEmpty && _error == null
+                ? Align(
+                    alignment: const Alignment(0, -0.7),
+                    child: _searching
+                        ? const CupertinoActivityIndicator()
+                        : Text('Nobody found with that username.',
+                            style: TextStyle(
+                                fontSize: 16, color: colors.secondary)),
+                  )
+                : ListView.builder(
+                    itemCount: people.length,
+                    itemBuilder: (_, i) => _person(colors, people[i]),
+                  ),
           ),
         ],
       ),
@@ -236,7 +253,8 @@ class _NewChatScreenState extends State<NewChatScreen> {
               selected
                   ? CupertinoIcons.checkmark_circle_fill
                   : CupertinoIcons.circle,
-              color: selected ? AppColors.accent : colors.divider,
+              color: selected ? colors.tint : colors.divider,
+              semanticLabel: selected ? 'Selected' : 'Not selected',
             ),
           ],
         ),
