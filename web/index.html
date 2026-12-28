@@ -31,8 +31,40 @@
 
   <title>Ping</title>
   <link rel="manifest" href="manifest.json">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2F6BFF">
+
+  <!-- Shown while Ping downloads. The app then plays its own splash in the
+       same colours, so the two run into each other. -->
+  <style>
+    body { margin: 0; background: #2F6BFF; }
+    #loading {
+      position: fixed; inset: 0; display: grid; place-items: center;
+      background: linear-gradient(135deg, #4B86FF, #2F6BFF 50%, #5B3FE0);
+    }
+    #loading i {
+      grid-area: 1 / 1; width: 116px; height: 116px; border-radius: 50%;
+      border: 3px solid #fff; opacity: 0; box-sizing: border-box;
+      animation: ping 1.8s ease-out infinite;
+    }
+    #loading i + i { animation-delay: .6s; }
+    #loading i + i + i { animation-delay: 1.2s; }
+    @keyframes ping {
+      from { transform: scale(1); opacity: .45; }
+      to { transform: scale(4); opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #loading i { animation: none; }
+    }
+  </style>
 </head>
 <body>
+  <div id="loading" role="status" aria-label="Loading Ping"><i></i><i></i><i></i></div>
+  <script>
+    addEventListener('flutter-first-frame', function () {
+      document.getElementById('loading').remove();
+    });
+  </script>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader

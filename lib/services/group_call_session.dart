@@ -233,6 +233,7 @@ class GroupCallSession extends ChangeNotifier {
       switch (state) {
         case rtc.RTCPeerConnectionState.RTCPeerConnectionStateConnected:
           peer.connected = true;
+          _applySound(peer).ignore();
           unreachable.remove(peer.id);
           peer._giveUp?.cancel();
           _changed();
@@ -368,6 +369,43 @@ class GroupCallSession extends ChangeNotifier {
     try {
       await rtc.Helper.switchCamera(tracks.first);
     } catch (_) {}
+  }
+
+  double volume = 1;
+  String? _output;
+
+  /// For people who join after you chose a speaker.
+  Future<void> _applySound(GroupPeer peer) async {
+    final output = _output;
+    try {
+      if (output != null) await peer.view.audioOutput(output);
+      if (volume != 1) await peer.view.setVolume(volume);
+    } catch (_) {}
+  }
+
+  Future<void> setVolume(double value) async {
+    volume = value;
+    _changed();
+    for (final peer in peers) {
+      try {
+        await peer.view.setVolume(value);
+      } catch (_) {}
+    }
+  }
+
+  /// Plays everyone through this speaker or headset. False if this browser
+  /// doesn't allow it.
+  Future<bool> useOutput(String deviceId) async {
+    _output = deviceId;
+    var worked = true;
+    for (final peer in peers) {
+      try {
+        worked = await peer.view.audioOutput(deviceId) && worked;
+      } catch (_) {
+        worked = false;
+      }
+    }
+    return worked;
   }
 
   Future<void> setSpeaker(bool on) async {

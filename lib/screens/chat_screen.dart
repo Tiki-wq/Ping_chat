@@ -13,10 +13,13 @@ import '../theme.dart';
 import '../widgets/emoji_text.dart';
 import '../time_format.dart';
 import '../voice_player.dart';
+import '../wallpapers.dart';
 import '../widgets/avatar.dart';
 import '../widgets/composer.dart';
 import '../widgets/message_actions.dart';
+import '../widgets/menu.dart';
 import '../widgets/message_bubble.dart';
+import '../widgets/motion.dart';
 import '../widgets/pull_to_refresh.dart';
 import '../widgets/pop_in.dart';
 import '../widgets/safety.dart';
@@ -24,6 +27,7 @@ import '../widgets/swipe_to_reply.dart';
 import '../widgets/typing_dots.dart';
 import 'call_screen.dart';
 import 'chat_info_screen.dart';
+import 'forward_screen.dart';
 import 'group_call_screen.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -65,11 +69,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _chatFailed = false;
   bool _messagesFailed = false;
 
+  /// True after scrolling up a good way.
+  bool _isFar = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_loadOlder);
+    _scroll.addListener(() {
+      final far = _scroll.position.pixels > 500;
+      if (far != _isFar) setState(() => _isFar = far);
+    });
     widget.service.blocked.addListener(_redraw);
     _conversationSub = widget.service
         .conversation(widget.conversationId)
@@ -306,6 +317,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       message: message,
       myId: _myId,
       onReply: () => _reply(message),
+      // The sound of a voice message is saved with the first one only.
+      onForward: message.voice == null ? () => _forward(message) : null,
       onReact: (emoji) =>
           _run(widget.service.react(widget.conversationId, message, emoji)),
       onUnsend: () => _run(widget.service
@@ -326,6 +339,53 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 message: message,
               ),
     );
+  }
+
+  /// Double tap, like on a photo you love.
+  void _heart(Message message) {
+    final mine = message.reactions[_myId];
+    _run(widget.service
+        .react(widget.conversationId, message, mine == '❤️' ? null : '❤️'));
+  }
+
+  Widget _toLatest(AppColors colors) => IgnorePointer(
+        ignoring: !_isFar,
+        child: AnimatedScale(
+          scale: _isFar ? 1 : 0,
+          duration: const Duration(milliseconds: 220),
+          curve: _isFar ? Curves.easeOutBack : Curves.easeIn,
+          child: Pressable(
+            label: 'Go to the latest message',
+            onTap: () => _scroll.animateTo(0,
+                duration: const Duration(milliseconds: 350),
+                curve: Curves.easeOutCubic),
+            child: Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: colors.background,
+                boxShadow: const [
+                  BoxShadow(color: Color(0x33000000), blurRadius: 12),
+                ],
+              ),
+              child: Icon(CupertinoIcons.chevron_down,
+                  size: 20, color: iconTint(colors)),
+            ),
+          ),
+        ),
+      );
+
+  Future<void> _forward(Message message) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final count = await Navigator.of(context).push(CupertinoPageRoute<int>(
+      fullscreenDialog: true,
+      builder: (_) => ForwardScreen(service: widget.service, message: message),
+    ));
+    if (count != null && count > 0) {
+      messenger.showSnackBar(SnackBar(
+          content: Text('Sent to $count ${count == 1 ? 'chat' : 'chats'}.')));
+    }
   }
 
   void _viewImage(Uint8List bytes) {
@@ -363,8 +423,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         shape: Border(bottom: BorderSide(color: colors.divider)),
         leading: IconButton(
           tooltip: 'Back',
-          icon: const Icon(CupertinoIcons.back,
-              color: AppColors.accent, size: 30),
+          icon: Icon(CupertinoIcons.back, color: AppColors.accent, size: 30),
           onPressed: () => Navigator.of(context).pop(),
         ),
         actions: [
@@ -374,13 +433,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             IconButton(
               tooltip: 'Voice call',
               onPressed: () => _call(video: false),
-              icon: const Icon(CupertinoIcons.phone,
-                  color: AppColors.accent, size: 25),
+              icon:
+                  Icon(CupertinoIcons.phone, color: AppColors.accent, size: 25),
             ),
             IconButton(
               tooltip: 'Video call',
               onPressed: () => _call(video: true),
-              icon: const Icon(CupertinoIcons.video_camera,
+              icon: Icon(CupertinoIcons.video_camera,
                   color: AppColors.accent, size: 31),
             ),
           ],
@@ -440,9 +499,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               widget.service.calls != null)
             _callBanner(conversation, conversation.call!),
           Expanded(
-            child: ChatWallpaper(
-              theme: ChatTheme.byId(conversation?.themeId ?? ''),
-              child: _body(colors),
+            child: ListenableBuilder(
+              listenable: Wallpapers.instance,
+              builder: (context, child) => ChatWallpaper(
+                theme: ChatTheme.byId(conversation?.themeId ?? ''),
+                own: Wallpapers.instance.of(widget.conversationId),
+                child: child!,
+              ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _body(colors),
+                  Positioned(right: 14, bottom: 14, child: _toLatest(colors)),
+                ],
+              ),
             ),
           ),
           if (typing.isNotEmpty)
@@ -664,6 +734,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       replyName: message.replySenderId == null
                           ? null
                           : _nameOf(message.replySenderId!),
+                      onDoubleTap:
+                          message.unsent ? null : () => _heart(message),
                       onLongPress: message.unsent
                           ? null
                           : () => _showActions(message, i == 0),

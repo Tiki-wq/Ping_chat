@@ -46,9 +46,31 @@ abstract class ChatService {
     Message? message,
   });
 
+  // Friends.
+
+  ValueListenable<Friends> get friends;
+
+  /// Asks somebody to be friends, or accepts if they asked you already.
+  Future<void> addFriend(String userId);
+
+  /// Turns down their request, or takes back yours.
+  Future<void> dropRequest(String userId);
+  Future<void> removeFriend(String userId);
+
+  /// Friends you have in common with somebody, by user id.
+  Future<List<String>> mutualsWith(String userId);
+
+  /// People you may know: friends of friends first, then people from your
+  /// groups and chats, then others on Ping.
+  Future<List<Suggestion>> quickAdd(List<Conversation> mine);
+
+  /// Your latest calls, newest first.
+  Stream<List<PastCall>> pastCalls();
+
   /// Tells others whether you are using Ping right now.
   Future<void> setOnline(bool online);
   Future<void> setHidesSeen(bool hides);
+  Future<void> setHidesFriends(bool hides);
 
   /// Connects again and checks for anything new. Throws if there is no
   /// connection.
@@ -71,9 +93,11 @@ abstract class ChatService {
     required String name,
     required String bio,
     required Uint8List? photo,
+    int banner = 0,
   });
 
   Future<List<AppUser>> searchUsers(String query);
+  Future<AppUser?> findByUsername(String username);
 
   /// People you have not chatted with yet: those who share a group with you
   /// come first, then others who use the app.
@@ -115,6 +139,8 @@ abstract class ChatService {
   Future<List<Message>> history(String conversationId,
       {Message? before, required int count});
   Future<void> setPinned(String conversationId, bool pinned);
+  Future<void> setMuted(String conversationId, bool muted);
+  Future<void> setArchived(String conversationId, bool archived);
 
   Future<void> renameGroup(Conversation group, String title);
   Future<void> setGroupPhoto(Conversation group, Uint8List? photo);

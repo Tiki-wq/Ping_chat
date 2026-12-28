@@ -12,6 +12,8 @@ import '../theme.dart';
 import '../widgets/emoji_text.dart';
 import '../time_format.dart';
 import '../widgets/avatar.dart';
+import '../widgets/menu.dart';
+import '../widgets/photo_picker.dart';
 
 /// Backgrounds for a story with words only, from top left to bottom right.
 /// White text is readable on all. A story saves the position in this list, so
@@ -71,25 +73,7 @@ class _NewStoryScreenState extends State<NewStoryScreen> {
   }
 
   Future<void> _choosePhoto() async {
-    final source = await showCupertinoModalPopup<ImageSource>(
-      context: context,
-      builder: (sheet) => CupertinoActionSheet(
-        actions: [
-          CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(sheet, ImageSource.camera),
-            child: const Text('Take photo'),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(sheet, ImageSource.gallery),
-            child: const Text('Choose from library'),
-          ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(sheet),
-          child: const Text('Cancel'),
-        ),
-      ),
-    );
+    final source = await choosePhotoSource(context);
     if (source != null) await _pickPhoto(source);
   }
 
@@ -115,22 +99,11 @@ class _NewStoryScreenState extends State<NewStoryScreen> {
   Future<void> _close() async {
     if (_sending) return;
     if (!_isEmpty) {
-      final sure = await showCupertinoDialog<bool>(
-        context: context,
-        builder: (dialog) => CupertinoAlertDialog(
-          title: const Text('Throw this story away?'),
-          actions: [
-            CupertinoDialogAction(
-                onPressed: () => Navigator.pop(dialog, false),
-                child: const Text('Keep editing')),
-            CupertinoDialogAction(
-                isDestructiveAction: true,
-                onPressed: () => Navigator.pop(dialog, true),
-                child: const Text('Throw away')),
-          ],
-        ),
-      );
-      if (sure != true) return;
+      final sure = await confirm(context,
+          title: 'Throw this story away?',
+          action: 'Throw away',
+          cancel: 'Keep editing');
+      if (!sure) return;
     }
     if (mounted) Navigator.of(context).pop();
   }
@@ -215,7 +188,7 @@ class _NewStoryScreenState extends State<NewStoryScreen> {
                   child: Column(
                     children: [
                       const Text(
-                        'People you have messaged can see this for 24 hours.',
+                        'Friends and people you have messaged can see this for 24 hours.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: Colors.white, fontSize: 14),
                       ),
@@ -525,23 +498,10 @@ class _StoryViewerState extends State<StoryViewer>
   Future<void> _delete() async {
     _pause(_Wait.sheet);
     final story = _now;
-    final sure = await showCupertinoDialog<bool>(
-      context: context,
-      builder: (dialog) => CupertinoAlertDialog(
-        title: const Text('Delete this story?'),
-        actions: [
-          CupertinoDialogAction(
-              onPressed: () => Navigator.pop(dialog, false),
-              child: const Text('Cancel')),
-          CupertinoDialogAction(
-              isDestructiveAction: true,
-              onPressed: () => Navigator.pop(dialog, true),
-              child: const Text('Delete')),
-        ],
-      ),
-    );
+    final sure =
+        await confirm(context, title: 'Delete this story?', action: 'Delete');
     if (!mounted) return;
-    if (sure != true) {
+    if (!sure) {
       _resume(_Wait.sheet);
       return;
     }

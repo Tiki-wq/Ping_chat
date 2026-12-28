@@ -206,9 +206,17 @@ class DemoChatService implements ChatService {
     required String name,
     required String bio,
     required Uint8List? photo,
+    int banner = 0,
   }) async {
     _me = AppUser(
-        id: 'me', name: name, username: _me!.username, bio: bio, photo: photo);
+        id: 'me',
+        name: name,
+        username: _me!.username,
+        bio: bio,
+        photo: photo,
+        hidesSeen: _me!.hidesSeen,
+        hidesFriends: _me!.hidesFriends,
+        banner: banner);
     People.instance.put(_me!);
     _notify();
   }
@@ -431,8 +439,11 @@ class DemoChatService implements ChatService {
   final ValueNotifier<Map<String, String>> blocked = ValueNotifier(const {});
 
   @override
-  Future<void> block(AppUser user) async =>
-      blocked.value = {...blocked.value, user.id: user.name};
+  Future<void> block(AppUser user) async {
+    blocked.value = {...blocked.value, user.id: user.name};
+    await removeFriend(user.id);
+    await dropRequest(user.id);
+  }
 
   @override
   Future<void> unblock(String userId) async =>
@@ -486,6 +497,110 @@ class DemoChatService implements ChatService {
   Future<void> setPinned(String conversationId, bool pinned) async => _change(
       conversationId,
       (c) => c.copyWith(pinnedBy: pinned ? const {'me'} : const {}));
+
+  @override
+  Future<void> setMuted(String conversationId, bool muted) async => _change(
+      conversationId,
+      (c) => c.copyWith(mutedBy: muted ? const {'me'} : const {}));
+
+  @override
+  Future<void> setArchived(String conversationId, bool archived) async =>
+      _change(conversationId,
+          (c) => c.copyWith(archivedBy: archived ? const {'me'} : const {}));
+
+  @override
+  Future<void> setHidesFriends(bool hides) async =>
+      _me = _me!.copyWith(hidesFriends: hides);
+
+  // Who knows whom among the sample people.
+  static const _circle = {
+    'amina': {'yusuf', 'sade', 'tunde'},
+    'yusuf': {'amina', 'sade', 'emeka'},
+  };
+
+  @override
+  final ValueNotifier<Friends> friends = ValueNotifier(const Friends(
+      ids: {'amina', 'yusuf'}, incoming: {'chioma'}, isReady: true));
+
+  void _setFriends(
+          {Set<String>? ids, Set<String>? incoming, Set<String>? sent}) =>
+      friends.value = Friends(
+        ids: ids ?? friends.value.ids,
+        incoming: incoming ?? friends.value.incoming,
+        sent: sent ?? friends.value.sent,
+        isReady: true,
+      );
+
+  @override
+  Future<void> addFriend(String userId) async {
+    final now = friends.value;
+    now.incoming.contains(userId)
+        ? _setFriends(
+            ids: {...now.ids, userId},
+            incoming: {...now.incoming}..remove(userId))
+        : _setFriends(sent: {...now.sent, userId});
+  }
+
+  @override
+  Future<void> dropRequest(String userId) async => _setFriends(
+      incoming: {...friends.value.incoming}..remove(userId),
+      sent: {...friends.value.sent}..remove(userId));
+
+  @override
+  Future<void> removeFriend(String userId) async =>
+      _setFriends(ids: {...friends.value.ids}..remove(userId));
+
+  @override
+  Future<List<String>> mutualsWith(String userId) async => [
+        for (final entry in _circle.entries)
+          if (friends.value.ids.contains(entry.key) &&
+              entry.value.contains(userId))
+            entry.key,
+      ];
+
+  @override
+  Future<List<Suggestion>> quickAdd(List<Conversation> mine) async {
+    final found = [
+      for (final user in _people)
+        if (friends.value.stateOf(user.id) == FriendState.none &&
+            !blocked.value.containsKey(user.id))
+          Suggestion(
+            user,
+            mine.any((c) => c.isGroup && c.members.contains(user.id))
+                ? 'In a group with you'
+                : 'On Ping',
+            mutuals: await mutualsWith(user.id),
+          ),
+    ];
+    return found..sort((a, b) => b.mutuals.length.compareTo(a.mutuals.length));
+  }
+
+  @override
+  Future<AppUser?> findByUsername(String username) async =>
+      _people.where((u) => u.username == username.toLowerCase()).firstOrNull;
+
+  @override
+  Stream<List<PastCall>> pastCalls() {
+    final now = DateTime.now();
+    return Stream.value([
+      PastCall(
+          id: 'c1',
+          otherId: 'amina',
+          name: 'Amina Bello',
+          wasMine: false,
+          video: true,
+          status: 'missed',
+          at: now.subtract(const Duration(minutes: 40))),
+      PastCall(
+          id: 'c2',
+          otherId: 'yusuf',
+          name: 'Yusuf Danladi',
+          wasMine: true,
+          video: false,
+          status: 'ended',
+          at: now.subtract(const Duration(hours: 27))),
+    ]);
+  }
 
   @override
   Future<void> renameGroup(Conversation group, String title) async =>

@@ -4,40 +4,17 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../services/chat_service.dart';
 import 'emoji_text.dart';
+import 'menu.dart';
+
+export 'menu.dart' show confirm;
 
 const _reasons = [
-  'Spam or scam',
-  'Harassment or threats',
-  'Sexual content',
-  'Pretending to be someone else',
-  'Something else',
+  ('Spam or scam', CupertinoIcons.exclamationmark_bubble),
+  ('Harassment or threats', CupertinoIcons.exclamationmark_triangle),
+  ('Sexual content', CupertinoIcons.eye_slash),
+  ('Pretending to be someone else', CupertinoIcons.person_2),
+  ('Something else', CupertinoIcons.ellipsis),
 ];
-
-/// Asks a yes or no question before something that matters.
-Future<bool> confirm(
-  BuildContext context, {
-  required String title,
-  required String text,
-  required String action,
-}) async {
-  final sure = await showCupertinoDialog<bool>(
-    context: context,
-    builder: (dialog) => CupertinoAlertDialog(
-      title: EmojiText(title),
-      content: EmojiText(text),
-      actions: [
-        CupertinoDialogAction(
-            onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Cancel')),
-        CupertinoDialogAction(
-            isDestructiveAction: true,
-            onPressed: () => Navigator.pop(dialog, true),
-            child: Text(action)),
-      ],
-    ),
-  );
-  return sure ?? false;
-}
 
 Future<void> askToBlock(
     BuildContext context, ChatService service, AppUser user) async {
@@ -69,26 +46,16 @@ Future<void> askToReport(
   Message? message,
 }) async {
   final messenger = ScaffoldMessenger.of(context);
-  final reason = await showCupertinoModalPopup<String>(
-    context: context,
-    builder: (sheet) => CupertinoActionSheet(
-      title: EmojiText('Report ${user.name}'),
-      message: EmojiText(message == null
-          ? 'The Ping team will see your report. ${user.name} won’t be told.'
-          : 'The Ping team will see your report and this message. '
-              '${user.name} won’t be told.'),
-      actions: [
-        for (final reason in _reasons)
-          CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(sheet, reason),
-            child: Text(reason),
-          ),
-      ],
-      cancelButton: CupertinoActionSheetAction(
-        onPressed: () => Navigator.pop(sheet),
-        child: const Text('Cancel'),
-      ),
-    ),
+  final reason = await showPingMenu<String>(
+    context,
+    title: 'Report ${user.name}',
+    message: message == null
+        ? 'The Ping team will see your report. ${user.name} won’t be told.'
+        : 'The Ping team will see your report and this message. '
+            '${user.name} won’t be told.',
+    items: [
+      for (final (reason, icon) in _reasons) MenuItem(reason, reason, icon),
+    ],
   );
   if (reason == null) return;
   try {

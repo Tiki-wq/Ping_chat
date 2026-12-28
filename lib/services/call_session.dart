@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,12 @@ import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 
 import '../call_config.dart';
 import 'call_service.dart';
+
+/// Emojis you can send during a call. Anything else is ignored.
+const callReactions = ['❤️', '😂', '👏', '🔥', '👍', '😮'];
+
+/// How well the connection is doing.
+enum CallQuality { unknown, poor, fair, good }
 
 enum CallPhase { incoming, starting, ringing, connecting, connected, ended }
 
@@ -44,6 +51,29 @@ class CallSession extends ChangeNotifier {
   bool cameraOff = false;
   bool speakerOn = false;
   bool reconnecting = false;
+
+  /// What the other person told us over the call itself.
+  bool otherMuted = false;
+  bool otherCameraOff = false;
+  bool otherSharing = false;
+
+  /// True while they see your screen instead of your camera.
+  bool sharingScreen = false;
+
+  /// 0 is silent, 1 is full volume.
+  double volume = 1;
+  CallQuality quality = CallQuality.unknown;
+
+  final _reactions = StreamController<CallReaction>.broadcast();
+
+  /// Reactions from both sides, as they happen.
+  Stream<CallReaction> get reactions => _reactions.stream;
+
+  rtc.RTCDataChannel? _channel;
+  rtc.MediaStream? _screen;
+  rtc.RTCRtpSender? _videoSender;
+  rtc.RTCRtpSender? _audioSender;
+  Timer? _qualityTimer;
   DateTime? connectedAt;
   Duration? length;
 
@@ -80,6 +110,9 @@ class CallSession extends ChangeNotifier {
   Future<void> call() => _guard(() async {
         await _prepare();
         if (isOver) return;
+        // Older versions of Ping don't know this channel and ignore it.
+        _useChannel(
+            await _peer!.createDataChannel('ping', rtc.RTCDataChannelInit()));
         final offer = await _peer!.createOffer({});
         final id = await calls.create(
           conversationId: conversationId!,
@@ -182,6 +215,7 @@ class CallSession extends ChangeNotifier {
       remoteView.srcObject = event.streams.first;
       _changed();
     };
+    peer.onDataChannel = _useChannel;
     peer.onConnectionState = (state) {
       switch (state) {
         case rtc.RTCPeerConnectionState.RTCPeerConnectionStateConnected:
@@ -189,6 +223,8 @@ class CallSession extends ChangeNotifier {
           _connectTimer?.cancel();
           reconnecting = false;
           _set(CallPhase.connected);
+          _qualityTimer ??= Timer.periodic(
+              const Duration(seconds: 3), (_) => _measure().ignore());
         case rtc.RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
           reconnecting = true;
           _changed();
@@ -200,7 +236,8 @@ class CallSession extends ChangeNotifier {
       }
     };
     for (final track in stream.getTracks()) {
-      await peer.addTrack(track, stream);
+      final sender = await peer.addTrack(track, stream);
+      track.kind == 'video' ? _videoSender = sender : _audioSender = sender;
     }
     if (video && !kIsWeb) await setSpeaker(true);
     _changed();
@@ -239,11 +276,181 @@ class CallSession extends ChangeNotifier {
     }, onError: (Object _) {});
   }
 
+  // ------------------------------------------- messages inside the call
+
+  void _useChannel(rtc.RTCDataChannel channel) {
+    _channel = channel;
+    channel.onMessage = (message) {
+      if (!isOver && !message.isBinary) _received(message.text);
+    };
+    channel.onDataChannelState = (state) {
+      if (state == rtc.RTCDataChannelState.RTCDataChannelOpen) _sendState();
+    };
+    if (channel.state == rtc.RTCDataChannelState.RTCDataChannelOpen) {
+      _sendState();
+    }
+  }
+
+  void _received(String text) {
+    try {
+      final data = jsonDecode(text) as Map<String, dynamic>;
+      final emoji = data['react'];
+      if (emoji != null) {
+        if (callReactions.contains(emoji)) {
+          if (!_disposed)
+            _reactions.add(CallReaction(emoji as String, isMine: false));
+        }
+        return;
+      }
+      otherMuted = data['muted'] == true;
+      otherCameraOff = data['cameraOff'] == true;
+      otherSharing = data['sharing'] == true;
+      _changed();
+    } catch (_) {
+      // Something this version doesn't understand.
+    }
+  }
+
+  void _tell(Map<String, Object> data) {
+    final channel = _channel;
+    if (channel?.state != rtc.RTCDataChannelState.RTCDataChannelOpen) return;
+    channel!.send(rtc.RTCDataChannelMessage(jsonEncode(data))).ignore();
+  }
+
+  void _sendState() => _tell({
+        'muted': muted,
+        'cameraOff': cameraOff && !sharingScreen,
+        'sharing': sharingScreen,
+      });
+
+  void react(String emoji) {
+    if (isOver) return;
+    _tell({'react': emoji});
+    _reactions.add(CallReaction(emoji, isMine: true));
+  }
+
+  // --------------------------------------------------- sound and picture
+
+  Future<void> setVolume(double value) async {
+    volume = value;
+    _changed();
+    try {
+      await remoteView.setVolume(value);
+    } catch (_) {}
+  }
+
+  /// Plays the call through this speaker or headset. False if this browser
+  /// doesn't allow it.
+  Future<bool> useOutput(String deviceId) async {
+    try {
+      return await remoteView.audioOutput(deviceId);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Switches to another microphone without ending the call.
+  Future<bool> useMicrophone(String deviceId) async {
+    final stream = _localStream;
+    final sender = _audioSender;
+    if (stream == null || sender == null) return false;
+    try {
+      final fresh = await rtc.navigator.mediaDevices.getUserMedia({
+        'audio': {
+          'deviceId': {'exact': deviceId}
+        },
+        'video': false,
+      });
+      final track = fresh.getAudioTracks().first;
+      if (isOver) {
+        await track.stop();
+        return false;
+      }
+      track.enabled = !muted;
+      await sender.replaceTrack(track);
+      for (final old in stream.getAudioTracks()) {
+        await stream.removeTrack(old);
+        await old.stop();
+      }
+      await stream.addTrack(track);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// False if it was not allowed, or this browser can't do it.
+  Future<bool> toggleScreen() async {
+    if (sharingScreen) {
+      await _stopScreen();
+      return true;
+    }
+    final sender = _videoSender;
+    if (sender == null) return false;
+    try {
+      final screen = await rtc.navigator.mediaDevices
+          .getDisplayMedia({'video': true, 'audio': false});
+      final track = screen.getVideoTracks().first;
+      if (isOver) {
+        _stop(screen);
+        return false;
+      }
+      // The browser has its own "Stop sharing" button.
+      track.onEnded = () => _stopScreen().ignore();
+      await sender.replaceTrack(track);
+      _screen = screen;
+      sharingScreen = true;
+      _sendState();
+      _changed();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _stopScreen() async {
+    final screen = _screen;
+    if (screen == null) return;
+    _screen = null;
+    sharingScreen = false;
+    final camera = _localStream?.getVideoTracks() ?? const [];
+    try {
+      if (camera.isNotEmpty) await _videoSender?.replaceTrack(camera.first);
+    } catch (_) {}
+    _stop(screen);
+    if (isOver) return;
+    _sendState();
+    _changed();
+  }
+
+  /// The time a sound needs to go there and back says most about a call.
+  Future<void> _measure() async {
+    final reports = await _peer?.getStats() ?? const [];
+    double? seconds;
+    for (final report in reports) {
+      final time = report.values['currentRoundTripTime'];
+      if (report.type == 'candidate-pair' && time is num && time > 0) {
+        seconds = time.toDouble();
+      }
+    }
+    final now = seconds == null
+        ? CallQuality.unknown
+        : seconds < 0.2
+            ? CallQuality.good
+            : seconds < 0.45
+                ? CallQuality.fair
+                : CallQuality.poor;
+    if (now == quality || isOver) return;
+    quality = now;
+    _changed();
+  }
+
   void toggleMute() {
     muted = !muted;
     for (final track in _localStream?.getAudioTracks() ?? const []) {
       track.enabled = !muted;
     }
+    _sendState();
     _changed();
   }
 
@@ -252,6 +459,7 @@ class CallSession extends ChangeNotifier {
     for (final track in _localStream?.getVideoTracks() ?? const []) {
       track.enabled = !cameraOff;
     }
+    _sendState();
     _changed();
   }
 
@@ -286,9 +494,13 @@ class CallSession extends ChangeNotifier {
     _set(CallPhase.ended);
     _ringTimer?.cancel();
     _connectTimer?.cancel();
+    _qualityTimer?.cancel();
     _callSub?.cancel();
     _candidateSub?.cancel();
 
+    final screen = _screen;
+    _screen = null;
+    if (screen != null) _stop(screen);
     final stream = _localStream;
     _localStream = null;
     if (_viewsReady) {
@@ -319,10 +531,18 @@ class CallSession extends ChangeNotifier {
   void dispose() {
     if (!isOver) hangUp();
     _disposed = true;
+    _reactions.close();
     if (_viewsReady) {
       localView.dispose();
       remoteView.dispose();
     }
     super.dispose();
   }
+}
+
+class CallReaction {
+  const CallReaction(this.emoji, {required this.isMine});
+
+  final String emoji;
+  final bool isMine;
 }

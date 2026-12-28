@@ -22,6 +22,7 @@ class MessageBubble extends StatelessWidget {
     required this.loadVoice,
     this.replyName,
     this.onLongPress,
+    this.onDoubleTap,
     this.onImageTap,
   });
 
@@ -34,6 +35,7 @@ class MessageBubble extends StatelessWidget {
   final Future<Uint8List> Function() loadVoice;
   final String? replyName;
   final VoidCallback? onLongPress;
+  final VoidCallback? onDoubleTap;
   final VoidCallback? onImageTap;
 
   static final _onlyEmoji =
@@ -46,6 +48,7 @@ class MessageBubble extends StatelessWidget {
 
     return GestureDetector(
       onLongPress: onLongPress,
+      onDoubleTap: onDoubleTap,
       child: Padding(
         padding: EdgeInsets.only(top: reactions.isEmpty ? 0 : 16),
         child: Stack(

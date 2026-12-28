@@ -9,11 +9,20 @@ service cloud.firestore {
       return exists(/databases/$(db)/documents/users/$(who)/blocks/$(other));
     }
 
-    // True if this person has written to you in a one-to-one chat, and has
-    // not blocked you. Used for stories and for last seen.
+    function areFriends(who, other) {
+      return exists(/databases/$(db)/documents/users/$(who)/friends/$(other));
+    }
+
+    // True if this person is your friend, or has written to you in a
+    // one-to-one chat, and has not blocked you. Used for stories and for last
+    // seen.
     function sharesWithMe(userId) {
-      return get(/databases/$(db)/documents/conversations/$(uid() < userId ? uid() + '_' + userId : userId + '_' + uid())).data.spoke[userId] == true
+      return (areFriends(userId, uid()) || hasWrittenToMe(userId))
         && !hasBlocked(userId, uid());
+    }
+
+    function hasWrittenToMe(userId) {
+      return get(/databases/$(db)/documents/conversations/$(uid() < userId ? uid() + '_' + userId : userId + '_' + uid())).data.spoke[userId] == true;
     }
 
     match /presence/{userId} {
@@ -45,6 +54,26 @@ service cloud.firestore {
           && blockedId != userId
           && request.resource.data.keys().hasOnly(['name', 'at']);
       }
+
+      // Friends are always saved on both sides. Only the person who was asked
+      // can do that, and only while the request is there.
+      match /friends/{friendId} {
+        function other() { return uid() == userId ? friendId : userId; }
+
+        // Friends can see your list, for "friends in common", unless you
+        // turned that off.
+        allow read: if signedIn() && (uid() == userId
+          || (areFriends(userId, uid())
+              && get(/databases/$(db)/documents/users/$(userId)).data.get('hidesFriends', false) == false));
+        allow create, update: if signedIn()
+          && userId != friendId
+          && (uid() == userId || uid() == friendId)
+          && request.resource.data.keys().hasOnly(['at'])
+          && request.resource.data.at == request.time
+          && exists(/databases/$(db)/documents/friendRequests/$(other() + '_' + uid()));
+        allow delete: if signedIn() && (uid() == userId || uid() == friendId);
+      }
+
       allow create: if signedIn() && uid() == userId
         && request.resource.data.keys().hasOnly(['name', 'username'])
         && request.resource.data.name is string
@@ -56,8 +85,10 @@ service cloud.firestore {
       // Your own name, bio and photo. The username can't be changed.
       allow update: if signedIn() && uid() == userId
         && request.resource.data.diff(resource.data).affectedKeys()
-           .hasOnly(['name', 'bio', 'photo', 'hidesSeen'])
+           .hasOnly(['name', 'bio', 'photo', 'hidesSeen', 'hidesFriends', 'banner'])
         && request.resource.data.get('hidesSeen', false) is bool
+        && request.resource.data.get('hidesFriends', false) is bool
+        && request.resource.data.get('banner', 0) is int
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 40
@@ -102,6 +133,24 @@ service cloud.firestore {
       }
     }
 
+    // Somebody who wants to be friends and is waiting for an answer.
+    match /friendRequests/{requestId} {
+      allow read: if signedIn()
+        && (uid() == resource.data.from || uid() == resource.data.to);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['from', 'to', 'at'])
+        && request.resource.data.from == uid()
+        && request.resource.data.to != uid()
+        && request.resource.data.at == request.time
+        && requestId == uid() + '_' + request.resource.data.to
+        && exists(/databases/$(db)/documents/users/$(request.resource.data.to))
+        && !areFriends(uid(), request.resource.data.to)
+        && !hasBlocked(request.resource.data.to, uid())
+        && !hasBlocked(uid(), request.resource.data.to);
+      allow delete: if signedIn()
+        && (uid() == resource.data.from || uid() == resource.data.to);
+    }
+
     // No update rule, so a taken username can never be claimed again.
     match /usernames/{username} {
       allow create: if signedIn()
@@ -121,7 +170,8 @@ service cloud.firestore {
 
       // Null is allowed so that a finished call can be watched safely.
       allow get: if signedIn() && (resource == null || inCall(resource.data));
-      allow list: if signedIn() && uid() == resource.data.calleeId;
+      allow list: if signedIn()
+        && (uid() == resource.data.calleeId || uid() == resource.data.callerId);
 
       // You can only ring someone you share a one-to-one chat with.
       allow create: if signedIn()
@@ -178,9 +228,14 @@ service cloud.firestore {
       allow update: if signedIn() && uid() in resource.data.members
         && request.resource.data.diff(resource.data).affectedKeys()
            .hasOnly(['lastText', 'lastSenderId', 'updatedAt', 'unread', 'lastRead', 'typing',
-                    'spoke', 'theme', 'vanishAfter', 'groupCall', 'names', 'pinned']
+                    'spoke', 'theme', 'vanishAfter', 'groupCall', 'names', 'pinned',
+                    'muted', 'archived']
                    .concat(resource.data.isGroup ? ['title', 'photoAt'] : []))
         && request.resource.data.get('pinned', {}).diff(resource.data.get('pinned', {}))
+           .affectedKeys().hasOnly([uid()])
+        && request.resource.data.get('muted', {}).diff(resource.data.get('muted', {}))
+           .affectedKeys().hasOnly([uid()])
+        && request.resource.data.get('archived', {}).diff(resource.data.get('archived', {}))
            .affectedKeys().hasOnly([uid()])
         && request.resource.data.title.size() <= 60
         // You can only change your own name, to the one on your profile.
