@@ -7,6 +7,7 @@ import '../appearance.dart';
 import '../models.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
+import '../services/push.dart';
 import '../seen_stories.dart';
 import '../sounds.dart';
 import '../theme.dart';
@@ -64,11 +65,14 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     });
     _callsSub =
         widget.service.calls?.incoming().listen(_ring, onError: (Object _) {});
+    Push.instance.tapped.addListener(_openTapped);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openTapped());
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    Push.instance.tapped.removeListener(_openTapped);
     widget.service.blocked.removeListener(_redraw);
     _online?.cancel();
     _callsSub?.cancel();
@@ -284,8 +288,27 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// Opens the chat of a notification. A call that is still ringing then
+  /// shows on top by itself, like any other call.
+  void _openTapped() {
+    final tap = Push.instance.tapped.value;
+    if (tap == null || !mounted) return;
+    Push.instance.tapped.value = null;
+    // Never covers a call that is ringing or going on.
+    if (tap.to != _me.id || (widget.service.calls?.busy ?? false)) return;
+    Route<void>? top;
+    Navigator.of(context).popUntil((route) {
+      top = route;
+      return true; // Only looks: nothing is closed.
+    });
+    if (top?.settings.name != 'chat/${tap.conversationId}') {
+      _open(tap.conversationId);
+    }
+  }
+
   void _open(String conversationId) {
     Navigator.of(context).push(CupertinoPageRoute<void>(
+      settings: RouteSettings(name: 'chat/$conversationId'),
       builder: (_) =>
           ChatScreen(service: widget.service, conversationId: conversationId),
     ));
