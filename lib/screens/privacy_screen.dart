@@ -1,9 +1,11 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../call_config.dart';
 import '../services/call_check.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
+import '../widgets/emoji_text.dart';
 import '../widgets/avatar.dart';
 
 /// Last seen, blocked people, and deleting your account.
@@ -45,8 +47,10 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
       _callTest = works
           ? 'This network works for calls. Run the test on the other phone '
               'too.'
-          : 'Ping can’t reach the call relay from here. Try another network. '
-              'If it fails everywhere, the relay itself may be down.';
+          : 'Ping can’t reach the call relay from here. Calls on the same '
+              'Wi-Fi can still work, but calls between different networks may '
+              'not. Try another network. If it fails everywhere, '
+              '${hasOwnRelay ? 'check your relay account.' : 'the free shared relay is probably down.'}';
     });
   }
 
@@ -152,7 +156,7 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
                                   userId: entry.key),
                               const SizedBox(width: 12),
                               Expanded(
-                                child: Text(entry.value,
+                                child: EmojiText(entry.value,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(

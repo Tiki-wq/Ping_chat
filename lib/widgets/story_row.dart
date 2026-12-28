@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../seen_stories.dart';
 import '../theme.dart';
+import 'emoji_text.dart';
 import 'avatar.dart';
 
 /// Everyone's stories, across the top of the chat list.
@@ -140,7 +141,7 @@ class StoryRow extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 4),
-          Text(label,
+          EmojiText(label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 12.5, color: colors.text)),

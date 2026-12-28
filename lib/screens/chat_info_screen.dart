@@ -6,6 +6,7 @@ import '../models.dart';
 import '../people.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
+import '../widgets/emoji_text.dart';
 import '../widgets/avatar.dart';
 import '../widgets/photo_picker.dart';
 import '../widgets/safety.dart';
@@ -83,7 +84,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
   }
 
   Future<void> _rename(Conversation chat) async {
-    final name = TextEditingController(text: chat.title);
+    final name = EmojiTextController(text: chat.title);
     final title = await showCupertinoDialog<String>(
       context: context,
       builder: (dialog) => CupertinoAlertDialog(
@@ -236,7 +237,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
             ),
           ),
         SizedBox(height: chat.isGroup ? 0 : 12),
-        Text(title,
+        EmojiText(title,
             textAlign: TextAlign.center,
             style: TextStyle(
                 fontSize: 24, fontWeight: FontWeight.w700, color: colors.text)),
@@ -391,7 +392,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
           Avatar(name: chat.nameOf(id), size: 38, userId: id),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(isMe ? 'You' : chat.nameOf(id),
+            child: EmojiText(isMe ? 'You' : chat.nameOf(id),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 17, color: colors.text)),
@@ -426,7 +427,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
               if (user.bio.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                  child: Text(user.bio,
+                  child: EmojiText(user.bio,
                       textAlign: TextAlign.center,
                       style: TextStyle(
                           fontSize: 16, height: 1.35, color: colors.text)),

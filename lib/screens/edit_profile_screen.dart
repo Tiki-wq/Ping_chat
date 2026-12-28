@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
+import '../widgets/emoji_text.dart';
 import '../widgets/avatar.dart';
 import '../widgets/photo_picker.dart';
 
@@ -21,8 +22,8 @@ class EditProfileScreen extends StatefulWidget {
 
 class _EditProfileScreenState extends State<EditProfileScreen> {
   late final AppUser _me = widget.service.me!;
-  late final _name = TextEditingController(text: _me.name);
-  late final _bio = TextEditingController(text: _me.bio);
+  late final _name = EmojiTextController(text: _me.name);
+  late final _bio = EmojiTextController(text: _me.bio);
   late Uint8List? _photo = _me.photo;
   bool _saving = false;
 

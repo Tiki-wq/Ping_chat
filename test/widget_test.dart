@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ping_chat/call_config.dart';
 import 'package:ping_chat/main.dart';
 import 'package:ping_chat/models.dart';
 import 'package:ping_chat/services/demo_chat_service.dart';
@@ -56,6 +57,20 @@ void main() {
         '"https://media1.giphy.com/a.gif","width":"200","height":"150"}}},'
         '{"images":{}}]}');
     expect(gifs.single.height, 150);
+  });
+
+  test('calls use your own relay only when it is set up', () {
+    Map<String, dynamic> relay(String username, String password) =>
+        iceServersFor(username, password).last;
+
+    final own = relay('me', 'secret');
+    expect(own['username'], 'me');
+    expect(own['credential'], 'secret');
+    expect(own['urls'], everyElement(contains('standard.relay.metered.ca')));
+
+    final shared = relay('me', '');
+    expect(shared['username'], endsWith(':ping'));
+    expect(shared['urls'], everyElement(contains('openrelay')));
   });
 
   test('day labels', () {

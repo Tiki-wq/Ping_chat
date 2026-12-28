@@ -304,11 +304,14 @@ class CallSession extends ChangeNotifier {
     final id = _callId;
     try {
       if (id != null && status != null) await calls.finish(id, status);
-      for (final sending in _sent) {
-        await (await sending).delete();
-      }
     } catch (_) {
       // Nothing useful to tell the user: the call is over either way.
+    }
+    // These include IP addresses, so one failure must not keep the others.
+    for (final sending in _sent) {
+      try {
+        await (await sending).delete();
+      } catch (_) {}
     }
   }
 

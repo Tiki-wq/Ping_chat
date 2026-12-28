@@ -9,6 +9,7 @@ import '../services/call_service.dart';
 import '../services/call_session.dart';
 import '../sounds.dart';
 import '../theme.dart';
+import '../widgets/emoji_text.dart';
 import '../widgets/avatar.dart';
 
 /// Shows a ringing, active or finished call. Closes itself when it ends.
@@ -132,7 +133,7 @@ class _CallScreenState extends State<CallScreen> {
                   ],
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: Text(widget.name,
+                    child: EmojiText(widget.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
