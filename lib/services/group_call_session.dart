@@ -76,6 +76,9 @@ class GroupCallSession extends ChangeNotifier {
   /// People whose connection failed, so they are not tried over and over.
   final Set<String> _lost = {};
 
+  /// People in the call that this device could not connect to, by user id.
+  final Set<String> unreachable = {};
+
   List<GroupPeer> get peers => _peers.values.toList();
 
   void _changed() {
@@ -156,6 +159,7 @@ class GroupCallSession extends ChangeNotifier {
   void _onCallers(List<Caller> callers) {
     if (isOver) return;
     final listed = {for (final c in callers) c.id: c}..remove(myId);
+    unreachable.removeWhere((id) => !_lost.contains(listed[id]?.joinId));
     for (final peer in peers) {
       final now = listed[peer.id];
       if (now?.joinId == peer.joinId) continue;
@@ -229,6 +233,7 @@ class GroupCallSession extends ChangeNotifier {
       switch (state) {
         case rtc.RTCPeerConnectionState.RTCPeerConnectionStateConnected:
           peer.connected = true;
+          unreachable.remove(peer.id);
           peer._giveUp?.cancel();
           _changed();
         case rtc.RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
@@ -310,6 +315,7 @@ class GroupCallSession extends ChangeNotifier {
 
   void _lose(GroupPeer peer) {
     _lost.add(peer.joinId);
+    unreachable.add(peer.id);
     _remove(peer);
     _changed();
   }

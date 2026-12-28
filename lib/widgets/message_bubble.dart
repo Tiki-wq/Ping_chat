@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../chat_themes.dart';
 import '../models.dart';
 import '../theme.dart';
+import 'emoji_text.dart';
 import 'pop_in.dart';
 import 'sticker_sheet.dart';
 import 'voice_bubble.dart';
@@ -66,7 +67,7 @@ class MessageBubble extends StatelessWidget {
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: colors.background, width: 2),
                     ),
-                    child: Text(
+                    child: EmojiText(
                       reactions.toSet().join() +
                           (reactions.length > 1 ? ' ${reactions.length}' : ''),
                       style: TextStyle(fontSize: 13, color: colors.text),
@@ -146,15 +147,16 @@ class MessageBubble extends StatelessWidget {
         if (hasText && bigEmoji)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Text(message.text, style: const TextStyle(fontSize: 46)),
+            child:
+                EmojiText(message.text, style: const TextStyle(fontSize: 46)),
           )
         else if (hasText)
           _bubble(
             colors,
             Text.rich(
               TextSpan(
-                text: message.text,
                 children: [
+                  ...emojiSpans(message.text, 16.5),
                   if (message.isEdited)
                     const TextSpan(
                         text: '  Edited', style: TextStyle(fontSize: 12)),
@@ -230,7 +232,7 @@ class MessageBubble extends StatelessWidget {
               Icon(CupertinoIcons.reply, size: 12, color: colors.secondary),
               const SizedBox(width: 4),
               Flexible(
-                child: Text(
+                child: EmojiText(
                   replyName ?? '',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -244,7 +246,7 @@ class MessageBubble extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 1),
-          Text(
+          EmojiText(
             message.replyText!,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,

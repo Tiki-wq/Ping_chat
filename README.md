@@ -46,6 +46,27 @@ For iPhone, add these to `ios/Runner/Info.plist`, or the app closes when you pic
 6. In `lib/config.dart`, change `defaultValue: false` to `defaultValue: true`.
 7. Run the app on two devices, create two accounts, and search for the other username.
 
+## 3. Make calls reliable
+
+Phones on different networks often need a relay to reach each other. Ping uses a free shared relay, which is sometimes down. To use your own:
+
+1. Sign up at https://dashboard.metered.ca and add a TURN credential.
+2. Create a file called `relay.json` in this folder. Git ignores it, so the password stays off GitHub:
+
+   ```json
+   { "RELAY_USERNAME": "your username", "RELAY_PASSWORD": "your password" }
+   ```
+3. Add it whenever you run or build the app:
+
+   ```
+   flutter run --dart-define-from-file=relay.json
+   ```
+4. In Ping, open **Privacy and account** and press **Test calls** on both phones.
+
+The login is still inside the finished app, as with any app that uses a relay this way, so set a usage limit on the relay account.
+
+Calls only ring while Ping is open, and the demo has no calls.
+
 ## How the code is organised
 
 | Path | What it does |

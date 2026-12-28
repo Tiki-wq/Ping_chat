@@ -9,6 +9,7 @@ import '../models.dart';
 import '../seen_stories.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
+import '../widgets/emoji_text.dart';
 import '../time_format.dart';
 import '../widgets/avatar.dart';
 
@@ -36,7 +37,7 @@ class NewStoryScreen extends StatefulWidget {
 class _NewStoryScreenState extends State<NewStoryScreen> {
   static const _maxPhotoBytes = 800 * 1024;
 
-  final _text = TextEditingController();
+  final _text = EmojiTextController();
   int _color = 0;
   Uint8List? _photo;
   bool _sending = false;
@@ -229,7 +230,7 @@ class _StoryViewerState extends State<StoryViewer>
   final Map<String, Uint8List> _photos = {};
   List<String>? _viewers;
   bool _photoFailed = false;
-  final _reply = TextEditingController();
+  final _reply = EmojiTextController();
   final _replyFocus = FocusNode();
 
   Story get _now => _list[_index];
@@ -357,7 +358,7 @@ class _StoryViewerState extends State<StoryViewer>
             for (final name in names)
               ListTile(
                 leading: Avatar(name: name, size: 38),
-                title: Text(name,
+                title: EmojiText(name,
                     style: TextStyle(color: AppColors.of(sheet).text)),
               ),
           ],
@@ -400,7 +401,7 @@ class _StoryViewerState extends State<StoryViewer>
               if (story.hasPhoto && story.text.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.all(18),
-                  child: Text(story.text,
+                  child: EmojiText(story.text,
                       textAlign: TextAlign.center,
                       style:
                           const TextStyle(color: Colors.white, fontSize: 17)),
@@ -421,7 +422,7 @@ class _StoryViewerState extends State<StoryViewer>
   Widget _words(Story story) => Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(28),
-          child: Text(story.text,
+          child: EmojiText(story.text,
               textAlign: TextAlign.center,
               style: const TextStyle(
                   color: Colors.white,
@@ -483,7 +484,7 @@ class _StoryViewerState extends State<StoryViewer>
                       child: SizedBox.square(
                         dimension: 46,
                         child: Center(
-                            child: Text(emoji,
+                            child: EmojiText(emoji,
                                 style: const TextStyle(fontSize: 27))),
                       ),
                     ),
@@ -579,7 +580,7 @@ class _StoryViewerState extends State<StoryViewer>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(_isMine ? 'Your story' : widget.name,
+                  EmojiText(_isMine ? 'Your story' : widget.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(

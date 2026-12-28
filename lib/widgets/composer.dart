@@ -9,6 +9,7 @@ import '../models.dart';
 import '../services/mic_error.dart';
 import '../services/voice_recorder.dart';
 import '../theme.dart';
+import 'emoji_text.dart';
 import '../voice_player.dart';
 import 'sticker_sheet.dart';
 import 'voice_bubble.dart';
@@ -50,7 +51,7 @@ class _ComposerState extends State<Composer> {
   // Firestore documents can't be larger than 1 MB, so photos stay below that.
   static const _maxImageBytes = 800 * 1024;
 
-  final _text = TextEditingController();
+  final _text = EmojiTextController();
   Uint8List? _image;
   Timer? _idle;
   DateTime? _typingSentAt;
@@ -511,12 +512,12 @@ class _ComposerState extends State<Composer> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title,
+                EmojiText(title,
                     style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
                         color: colors.text)),
-                Text(text,
+                EmojiText(text,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 13, color: colors.secondary)),

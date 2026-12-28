@@ -10,6 +10,7 @@ import '../services/chat_service.dart';
 import '../seen_stories.dart';
 import '../sounds.dart';
 import '../theme.dart';
+import '../widgets/emoji_text.dart';
 import '../time_format.dart';
 import '../widgets/avatar.dart';
 import '../widgets/story_row.dart';
@@ -228,7 +229,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     final choice = await showCupertinoModalPopup<bool>(
       context: context,
       builder: (sheet) => CupertinoActionSheet(
-        title: Text(chat.titleFor(_me.id)),
+        title: EmojiText(chat.titleFor(_me.id)),
         actions: [
           CupertinoActionSheetAction(
             onPressed: () => Navigator.pop(sheet, true),
@@ -322,7 +323,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     final choice = await showCupertinoModalPopup<String>(
       context: context,
       builder: (sheet) => CupertinoActionSheet(
-        title: Text(_me.name),
+        title: EmojiText(_me.name),
         message: Text('@${_me.username}'),
         actions: [
           CupertinoActionSheetAction(
@@ -518,7 +519,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(title,
+                        child: EmojiText(title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -541,7 +542,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                     ],
                   ),
                   const SizedBox(height: 2),
-                  Text(
+                  EmojiText(
                     typing ? 'typing…' : preview,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
