@@ -12,6 +12,7 @@ import 'call_service.dart';
 import 'chat_service.dart';
 import 'group_call_service.dart';
 import 'live_streams.dart';
+import 'push.dart';
 
 /// Data layout in Firestore:
 ///   users/{uid}                          name, username
@@ -22,6 +23,7 @@ import 'live_streams.dart';
 ///   users/{uid}/stories/{id}            stories, with photo and views below
 ///   users/{uid}/friends/{uid}           one document for each friend
 ///   friendRequests/{from}_{to}          requests nobody answered yet
+///   devices/{token}                      phones that get notifications
 class FirebaseChatService implements ChatService {
   final _auth = FirebaseAuth.instance;
   final _db = FirebaseFirestore.instance;
@@ -79,6 +81,7 @@ class FirebaseChatService implements ChatService {
     if (user == null) return;
     People.instance.put(user);
     _startFriends();
+    Push.instance.start(user.id).ignore();
     _blocksSub = _live.follow(_blocks.snapshots).listen((s) {
       blocked.value = {
         for (final doc in s.docs)
@@ -216,6 +219,7 @@ class FirebaseChatService implements ChatService {
 
   @override
   Future<void> signOut() async {
+    await Push.instance.stop();
     try {
       await setOnline(false);
     } catch (_) {}
@@ -262,6 +266,7 @@ class FirebaseChatService implements ChatService {
         await doc.reference.delete();
       }
       await _forgetFriends();
+      await Push.instance.stop();
       final batch = _db.batch();
       batch.delete(_db.collection('presence').doc(me.id));
       batch.delete(_db.collection('usernames').doc(me.username));
@@ -269,6 +274,7 @@ class FirebaseChatService implements ChatService {
       await batch.commit();
       await user.delete();
     } on FirebaseException catch (_) {
+      Push.instance.start(me.id).ignore();
       throw const ChatException(
           'Your account was not fully deleted. Please try again.');
     }

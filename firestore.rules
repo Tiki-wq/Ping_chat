@@ -33,6 +33,17 @@ service cloud.firestore {
       allow delete: if signedIn() && uid() == userId;
     }
 
+    // Phones that get notifications. Only Cloud Functions reads other
+    // people's. Signing in on a phone takes it over from the last account.
+    match /devices/{token} {
+      allow read, delete: if signedIn() && resource.data.uid == uid();
+      allow create, update: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'platform', 'at'])
+        && request.resource.data.uid == uid()
+        && request.resource.data.platform in ['android', 'ios']
+        && request.resource.data.at == request.time;
+    }
+
     // Only you can read these, in the Firebase console.
     match /reports/{reportId} {
       allow create: if signedIn()
