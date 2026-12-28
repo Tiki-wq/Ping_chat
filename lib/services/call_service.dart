@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models.dart';
+import 'live_streams.dart';
 
 /// One call, as saved in Firestore while it is going on.
 class Call {
@@ -32,7 +33,12 @@ class Call {
 /// Passes the messages two devices need to set up a call. The sound and video
 /// never go through Firestore: they travel between the devices.
 class CallService {
-  CallService(this.me);
+  CallService(this.me, [LiveStreams? live]) : _live = live ?? LiveStreams();
+
+  final LiveStreams _live;
+
+  /// Calls that already rang, so one can't ring twice after reconnecting.
+  final Set<String> _rang = {};
 
   /// Kept up to date, because a call is refused if the name is an old one.
   AppUser me;
@@ -57,7 +63,10 @@ class CallService {
   }
 
   /// New calls to me.
-  Stream<Call> incoming() async* {
+  Stream<Call> incoming() =>
+      _live.follow(_incoming).where((call) => _rang.add(call.id));
+
+  Stream<Call> _incoming() async* {
     var first = true;
     final calls = _calls
         .where('calleeId', isEqualTo: me.id)

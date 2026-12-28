@@ -17,6 +17,7 @@ import '../widgets/avatar.dart';
 import '../widgets/composer.dart';
 import '../widgets/message_actions.dart';
 import '../widgets/message_bubble.dart';
+import '../widgets/pull_to_refresh.dart';
 import '../widgets/pop_in.dart';
 import '../widgets/safety.dart';
 import '../widgets/swipe_to_reply.dart';
@@ -61,7 +62,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// When each new message arrived here, so only those play the animation.
   final Map<String, DateTime> _arrived = {};
   int _limit = _pageSize;
-  bool _failed = false;
+  bool _chatFailed = false;
+  bool _messagesFailed = false;
 
   @override
   void initState() {
@@ -72,10 +74,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _conversationSub = widget.service
         .conversation(widget.conversationId)
         .listen((conversation) {
-      setState(() => _conversation = conversation);
+      setState(() {
+        _conversation = conversation;
+        _chatFailed = false;
+      });
       if (conversation != null) _watchPresence(conversation);
       _markRead();
-    }, onError: _onError);
+    }, onError: (Object _) {
+      if (mounted) setState(() => _chatFailed = true);
+    });
     _listenToMessages();
     // Hides typing dots that got too old, a call that is over, and messages
     // whose time is up.
@@ -133,15 +140,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         'at ${clock(presence.at)}';
   }
 
-  void _onError(Object error) {
-    if (mounted) setState(() => _failed = true);
-  }
-
   void _listenToMessages() {
     _messagesSub?.cancel();
     _messagesSub = widget.service
         .messages(widget.conversationId, limit: _limit)
-        .listen(_onMessages, onError: _onError);
+        .listen(_onMessages, onError: (Object _) {
+      if (mounted) setState(() => _messagesFailed = true);
+    });
   }
 
   void _onMessages(List<Message> messages) {
@@ -154,7 +159,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _arrived[m.id] = DateTime.now();
       }
     }
-    setState(() => _messages = messages);
+    setState(() {
+      _messages = messages;
+      _messagesFailed = false;
+    });
     _clear(messages.where((m) => m.isExpired && !m.pending).toList());
   }
 
@@ -532,7 +540,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Widget _body(AppColors colors) {
     final messages = _messages?.where((m) => !m.isExpired).toList();
-    if (_failed) {
+    if (_chatFailed || _messagesFailed) {
       return Center(
         child: Text('You can’t open this chat any more.',
             style: TextStyle(color: colors.secondary)),
@@ -549,9 +557,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     final lastMine =
         messages.indexWhere((m) => m.senderId == _myId && !m.isNotice);
-    return ListView.builder(
+    final list = ListView.builder(
       controller: _scroll,
       reverse: true,
+      physics: const AlwaysScrollableScrollPhysics(),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.symmetric(vertical: 10),
       itemCount: messages.length,
@@ -565,6 +574,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         child: _row(colors, messages, i, showStatus: i == lastMine),
       ),
     );
+    return PullToRefresh(onRefresh: widget.service.refresh, child: list);
   }
 
   bool _farApart(Message newer, Message older) =>
