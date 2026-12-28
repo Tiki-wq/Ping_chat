@@ -182,7 +182,7 @@ class MessageBubble extends StatelessWidget {
           showTail: showTail,
           theme: theme,
           color: colors.incoming,
-          isDark: colors == AppColors.dark,
+          isDark: colors.isDark,
         ),
         child: Padding(
           padding:

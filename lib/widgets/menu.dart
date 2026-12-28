@@ -118,9 +118,7 @@ class _MenuRow extends StatelessWidget {
 }
 
 /// The accent colour, made lighter in dark mode so small things stay visible.
-Color iconTint(AppColors colors) => colors.isDark
-    ? Color.lerp(AppColors.accent, Colors.white, 0.35)!
-    : AppColors.accent;
+Color iconTint(AppColors colors) => colors.tint;
 
 /// The rounded sheet that all of Ping's menus use.
 Future<T?> showPingSheet<T>(

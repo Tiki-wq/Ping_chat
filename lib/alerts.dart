@@ -34,7 +34,8 @@ class Alerts {
     return true;
   }
 
-  void show(String title, String text, {required String tag}) {
-    if (isOn) showAlert(title, text, tag);
+  void show(String title, String text,
+      {required String tag, void Function()? onOpen}) {
+    if (isOn) showAlert(title, text, tag, onOpen);
   }
 }

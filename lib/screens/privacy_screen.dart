@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../ongoing_call.dart';
 import '../call_config.dart';
 import '../services/call_check.dart';
 import '../services/chat_service.dart';
@@ -134,7 +135,7 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
         centerTitle: true,
         leading: IconButton(
           tooltip: 'Back',
-          icon: Icon(CupertinoIcons.back, color: AppColors.accent, size: 30),
+          icon: Icon(CupertinoIcons.back, color: colors.tint, size: 30),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text('Privacy and account',
@@ -256,6 +257,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
       _error = null;
     });
     try {
+      OngoingCall.instance.end();
       await widget.service.deleteAccount(_password.text);
       navigator.popUntil((route) => route.isFirst);
     } catch (e) {
@@ -286,7 +288,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
           centerTitle: true,
           leading: IconButton(
             tooltip: 'Back',
-            icon: Icon(CupertinoIcons.back, color: AppColors.accent, size: 30),
+            icon: Icon(CupertinoIcons.back, color: colors.tint, size: 30),
             onPressed: _busy ? null : () => Navigator.of(context).pop(),
           ),
           title: Text('Delete account',

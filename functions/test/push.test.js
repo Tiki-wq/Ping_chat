@@ -201,3 +201,12 @@ test('a muted chat sends no message alerts, but calls still ring', async () => {
   await push.callStarted('x');
   assert.deepEqual(tokens(sent), ['b-phone', 'b-tablet']);
 });
+
+test('an archived chat stays quiet', async () => {
+  const { push, sent } = setUp({
+    ...people,
+    'conversations/a_b': { ...pair, archived: { b: true } },
+  });
+  await push.messageSent('a_b', 'm1', { senderId: 'a', text: 'Hello' });
+  assert.deepEqual(sent, []);
+});

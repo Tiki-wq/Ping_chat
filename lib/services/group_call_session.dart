@@ -119,7 +119,7 @@ class GroupCallSession extends ChangeNotifier {
       _announced = true;
       await room.join(joinId);
       if (isOver) {
-        await room.leave(isLast: _peers.isEmpty);
+        await room.leave();
         return;
       }
       _callersSub = room.callers().listen(_onCallers, onError: _failed);
@@ -431,7 +431,6 @@ class GroupCallSession extends ChangeNotifier {
     _alive?.cancel();
     _callersSub?.cancel();
     _signalsSub?.cancel();
-    final isLast = _peers.isEmpty;
     for (final peer in peers) {
       _remove(peer);
     }
@@ -442,7 +441,7 @@ class GroupCallSession extends ChangeNotifier {
     _changed();
     if (_announced) {
       try {
-        await room.leave(isLast: isLast);
+        await room.leave();
       } catch (_) {}
     }
   }

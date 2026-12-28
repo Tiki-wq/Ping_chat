@@ -1,7 +1,9 @@
+import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import '../start_call.dart';
 import '../people.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
@@ -24,6 +26,22 @@ class CallsScreen extends StatefulWidget {
 class _CallsScreenState extends State<CallsScreen> {
   late Stream<List<PastCall>> _calls = widget.service.pastCalls();
   bool _onlyMissed = false;
+
+  bool _notPublished(Object? e) =>
+      e is FirebaseException &&
+      const {'permission-denied', 'failed-precondition'}.contains(e.code);
+
+  Future<void> _callBack(AppUser user, {required bool video}) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final id = await widget.service.openConversation([user]);
+      final chat = await widget.service.conversation(id).first;
+      startCall(widget.service, chat!, video: video);
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text('Could not start the call. Please try again.')));
+    }
+  }
 
   String _describe(PastCall call) {
     final kind = call.video ? 'video' : 'voice';
@@ -74,8 +92,11 @@ class _CallsScreenState extends State<CallsScreen> {
                   if (snapshot.hasError) {
                     return _notice(
                         colors,
-                        'Your calls can’t be shown yet. The new Firestore '
-                        'rules and indexes need to be published first.',
+                        _notPublished(snapshot.error)
+                            ? 'Your calls can’t be shown yet. The new Firestore '
+                                'rules and indexes need to be published first.'
+                            : 'Could not load your calls. Check your '
+                                'connection.',
                         retry: true);
                   }
                   if (!snapshot.hasData) {
@@ -131,12 +152,24 @@ class _CallsScreenState extends State<CallsScreen> {
                   : CupertinoIcons.phone_arrow_down_left,
               size: 18,
               color: call.isMissed ? AppColors.danger : colors.secondary),
-          IconButton(
-            tooltip: 'Message ${user.name}',
-            onPressed: () => openChatWith(context, widget.service, user),
-            icon: Icon(CupertinoIcons.chat_bubble_fill,
-                color: iconTint(colors), size: 22),
-          ),
+          if (widget.service.calls != null)
+            IconButton(
+              tooltip: 'Call ${user.name}',
+              onPressed: () => _callBack(user, video: call.video),
+              icon: Icon(
+                  call.video
+                      ? CupertinoIcons.video_camera_solid
+                      : CupertinoIcons.phone_fill,
+                  color: colors.tint,
+                  size: call.video ? 27 : 22),
+            )
+          else
+            IconButton(
+              tooltip: 'Message ${user.name}',
+              onPressed: () => openChatWith(context, widget.service, user),
+              icon: Icon(CupertinoIcons.chat_bubble_fill,
+                  color: iconTint(colors), size: 22),
+            ),
         ],
       ),
     );

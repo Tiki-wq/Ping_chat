@@ -2,6 +2,8 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'ongoing_call.dart';
+
 /// The short send and receive sounds. A sound that can't play is never worth
 /// interrupting a chat for, so every failure here is ignored on purpose.
 class Sounds {
@@ -50,7 +52,8 @@ class Sounds {
       ));
 
   Future<void> _setAudio(AudioContext context) async {
-    if (kIsWeb) return;
+    // During a call this would cut off the microphone.
+    if (kIsWeb || OngoingCall.instance.isSmall) return;
     try {
       await AudioPlayer.global.setAudioContext(context);
     } catch (_) {}
