@@ -236,11 +236,13 @@ Future<String?> askForText(
   required String title,
   required String value,
   required int maxLength,
+  String? message,
 }) async {
   final text = EmojiTextController(text: value);
   return showPingSheet<String>(
     context,
     title: title,
+    message: message,
     builder: (sheet) {
       final colors = AppColors.of(sheet);
       return Padding(

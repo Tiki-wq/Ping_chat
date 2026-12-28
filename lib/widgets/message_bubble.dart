@@ -8,6 +8,7 @@ import '../chat_themes.dart';
 import '../models.dart';
 import '../theme.dart';
 import 'emoji_text.dart';
+import 'poll.dart';
 import 'pop_in.dart';
 import 'sticker_sheet.dart';
 import 'voice_bubble.dart';
@@ -24,6 +25,8 @@ class MessageBubble extends StatelessWidget {
     this.onLongPress,
     this.onDoubleTap,
     this.onImageTap,
+    this.myId = '',
+    this.onVote,
   });
 
   final Message message;
@@ -37,6 +40,10 @@ class MessageBubble extends StatelessWidget {
   final VoidCallback? onLongPress;
   final VoidCallback? onDoubleTap;
   final VoidCallback? onImageTap;
+  final String myId;
+
+  /// Null takes your vote in a poll back.
+  final ValueChanged<int?>? onVote;
 
   static final _onlyEmoji =
       RegExp(r'^[\p{Extended_Pictographic}\u200d\ufe0f\s]+$', unicode: true);
@@ -145,6 +152,17 @@ class MessageBubble extends StatelessWidget {
               note: message.voice!,
               color: isMine ? Colors.white : colors.text,
               load: loadVoice,
+            ),
+          ),
+        if (message.poll != null)
+          _bubble(
+            colors,
+            PollView(
+              poll: message.poll!,
+              votes: message.votes,
+              myId: myId,
+              color: isMine ? Colors.white : colors.text,
+              onVote: onVote,
             ),
           ),
         if (hasText && bigEmoji)

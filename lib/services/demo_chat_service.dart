@@ -16,17 +16,19 @@ class DemoChatService implements ChatService {
     _seed();
   }
 
-  static const _people = [
+  static final _people = [
     AppUser(
         id: 'amina',
         name: 'Amina Bello',
         username: 'amina',
-        bio: 'Party planner. Always early.'),
-    AppUser(id: 'tunde', name: 'Tunde Adeyemi', username: 'tunde'),
-    AppUser(id: 'chioma', name: 'Chioma Okafor', username: 'chioma'),
-    AppUser(id: 'yusuf', name: 'Yusuf Danladi', username: 'yusuf'),
-    AppUser(id: 'sade', name: 'Sade Balogun', username: 'sade'),
-    AppUser(id: 'emeka', name: 'Emeka Nwosu', username: 'emeka'),
+        bio: 'Party planner. Always early.',
+        note: 'Who has a speaker? 🔊',
+        noteAt: DateTime.now()),
+    const AppUser(id: 'tunde', name: 'Tunde Adeyemi', username: 'tunde'),
+    const AppUser(id: 'chioma', name: 'Chioma Okafor', username: 'chioma'),
+    const AppUser(id: 'yusuf', name: 'Yusuf Danladi', username: 'yusuf'),
+    const AppUser(id: 'sade', name: 'Sade Balogun', username: 'sade'),
+    const AppUser(id: 'emeka', name: 'Emeka Nwosu', username: 'emeka'),
   ];
 
   static const _replies = [
@@ -149,6 +151,11 @@ class DemoChatService implements ChatService {
     story('amina', 'Who is bringing the drinks?', 1, 35);
     story('yusuf', 'New week, new goals', 0, 120);
 
+    final today = Streak.today;
+    _conversations['amina_me'] = _conversations['amina_me']!.copyWith(
+        streak: Streak(
+            count: 4, day: today - 1, days: {'amina': today, 'me': today - 1}));
+
     final first = _messages['me_yusuf']!.first;
     _messages['me_yusuf']![0] = first.withReactions({'me': '😂'});
   }
@@ -208,15 +215,8 @@ class DemoChatService implements ChatService {
     required Uint8List? photo,
     int banner = 0,
   }) async {
-    _me = AppUser(
-        id: 'me',
-        name: name,
-        username: _me!.username,
-        bio: bio,
-        photo: photo,
-        hidesSeen: _me!.hidesSeen,
-        hidesFriends: _me!.hidesFriends,
-        banner: banner);
+    _me =
+        _me!.copyWith(name: name, bio: bio, photo: () => photo, banner: banner);
     People.instance.put(_me!);
     _notify();
   }
@@ -291,6 +291,7 @@ class DemoChatService implements ChatService {
       sticker: draft.sticker,
       gif: draft.gif,
       voice: draft.voice?.note,
+      poll: draft.poll,
       isNotice: draft.isNotice,
       sentAt: DateTime.now(),
       expiresAt: vanish == null ? null : DateTime.now().add(vanish),
@@ -300,6 +301,11 @@ class DemoChatService implements ChatService {
     if (draft.voice != null) _sounds[message.id] = draft.voice!.sound;
     _add(id, message);
     if (draft.isNotice) return;
+    if (!conversation.isGroup) {
+      final next = (_conversations[id]!.streak ?? const Streak())
+          .after('me', conversation.othersThan('me').first, Streak.today);
+      if (next != null) _change(id, (c) => c.copyWith(streak: next));
+    }
 
     // Pretend the other person reads it, types and answers.
     final other = conversation.othersThan('me').first;
@@ -341,6 +347,15 @@ class DemoChatService implements ChatService {
       return m.withReactions(reactions);
     });
   }
+
+  @override
+  Future<void> vote(
+          String conversationId, Message message, int? option) async =>
+      _replace(conversationId, message.id, (m) {
+        final votes = {...m.votes}..remove('me');
+        if (option != null) votes['me'] = option;
+        return m.withVotes(votes);
+      });
 
   @override
   Future<void> unsend(String conversationId, Message message,
@@ -443,6 +458,8 @@ class DemoChatService implements ChatService {
     blocked.value = {...blocked.value, user.id: user.name};
     await removeFriend(user.id);
     await dropRequest(user.id);
+    await unfollow(user.id);
+    await removeFollower(user.id);
   }
 
   @override
@@ -549,6 +566,51 @@ class DemoChatService implements ChatService {
   @override
   Future<void> removeFriend(String userId) async =>
       _setFriends(ids: {...friends.value.ids}..remove(userId));
+
+  @override
+  final ValueNotifier<Follows> follows = ValueNotifier(Follows(
+      following: const {'amina'}, followers: {'tunde': DateTime.now()}));
+
+  @override
+  Future<void> follow(String userId) async => follows.value = Follows(
+      following: {...follows.value.following, userId},
+      followers: follows.value.followers);
+
+  @override
+  Future<void> unfollow(String userId) async => follows.value = Follows(
+      following: {...follows.value.following}..remove(userId),
+      followers: follows.value.followers);
+
+  @override
+  Future<void> removeFollower(String userId) async => follows.value = Follows(
+      following: follows.value.following,
+      followers: {...follows.value.followers}..remove(userId));
+
+  @override
+  Future<(int, int)> followCounts(String userId) async => (
+        (await followList(userId, followers: true)).length,
+        (await followList(userId, followers: false)).length,
+      );
+
+  @override
+  Future<List<String>> followList(String userId,
+          {required bool followers}) async =>
+      [
+        if (followers) ...[
+          ...?_circle[userId],
+          if (follows.value.following.contains(userId)) 'me',
+        ] else ...[
+          ...?_circle[userId]?.take(2),
+          if (follows.value.followers.containsKey(userId)) 'me',
+        ],
+      ];
+
+  @override
+  Future<void> setNote(String note) async {
+    _me = _me!.copyWith(note: note, noteAt: DateTime.now());
+    People.instance.put(_me!);
+    _notify();
+  }
 
   @override
   Future<List<String>> mutualsWith(String userId) async => [

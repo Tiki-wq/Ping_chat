@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -30,6 +29,7 @@ import '../widgets/typing_dots.dart';
 import 'chat_info_screen.dart';
 import 'forward_screen.dart';
 import 'group_call_screen.dart';
+import 'profile_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -258,6 +258,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           sticker: draft.sticker,
           gif: draft.gif,
           voice: draft.voice,
+          poll: draft.poll,
           replyTo: _replyTo,
         )));
     setState(() => _replyTo = null);
@@ -398,22 +399,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _viewImage(Uint8List bytes) {
-    Navigator.of(context).push(CupertinoPageRoute<void>(
-      fullscreenDialog: true,
-      builder: (page) => Scaffold(
-        backgroundColor: Colors.black,
-        appBar: AppBar(
-          backgroundColor: Colors.black,
-          foregroundColor: Colors.white,
-        ),
-        body: SizedBox.expand(
-          child: InteractiveViewer(maxScale: 5, child: Image.memory(bytes)),
-        ),
-      ),
-    ));
-  }
-
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
@@ -487,6 +472,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                   color: colors.text),
                             ),
                           ),
+                          if (conversation.streakNow > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 4),
+                              child: EmojiText('🔥${conversation.streakNow}',
+                                  style: TextStyle(
+                                      fontSize: 12.5, color: colors.text)),
+                            ),
                           Icon(CupertinoIcons.chevron_right,
                               size: 11, color: colors.secondary),
                         ],
@@ -756,9 +748,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       onLongPress: message.unsent
                           ? null
                           : () => _showActions(message, i == 0),
+                      myId: _myId,
+                      onVote: (option) => _run(widget.service
+                          .vote(widget.conversationId, message, option)),
                       onImageTap: message.image == null
                           ? null
-                          : () => _viewImage(message.image!),
+                          : () => showPhoto(context, message.image!),
                     ),
                   ),
                 ),
