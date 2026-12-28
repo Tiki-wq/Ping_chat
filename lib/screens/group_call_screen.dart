@@ -12,6 +12,7 @@ import '../services/chat_service.dart';
 import '../services/group_call_session.dart';
 import '../sounds.dart';
 import '../theme.dart';
+import '../widgets/emoji_text.dart';
 import '../voice_player.dart';
 import '../widgets/avatar.dart';
 import 'call_screen.dart' show CallButton;
@@ -122,7 +123,7 @@ class _IncomingGroupCallState extends State<IncomingGroupCall> {
               const SizedBox(height: 22),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Text(widget.title,
+                child: EmojiText(widget.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -131,7 +132,7 @@ class _IncomingGroupCallState extends State<IncomingGroupCall> {
                         fontWeight: FontWeight.w600)),
               ),
               const SizedBox(height: 6),
-              Text(
+              EmojiText(
                   '${widget.callerName} started a '
                   '${widget.video ? 'video' : 'voice'} call',
                   textAlign: TextAlign.center,
@@ -220,6 +221,12 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     if (_call.error != null) return _call.error!;
     if (_call.isOver) return 'Call ended';
     if (!_call.joined) return 'Joining…';
+    if (_call.unreachable.isNotEmpty) {
+      final names = _call.unreachable
+          .map((id) => widget.nameOf(id).split(' ').first)
+          .join(', ');
+      return 'Could not connect to $names. Try another network.';
+    }
     final others = _call.peers.length;
     return others == 0 ? 'Waiting for others to join' : '${others + 1} people';
   }
@@ -262,7 +269,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
               const SizedBox(height: 14),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Text(widget.title,
+                child: EmojiText(widget.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -273,7 +280,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
               const SizedBox(height: 3),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Text(_status,
+                child: EmojiText(_status,
                     textAlign: TextAlign.center,
                     style: const TextStyle(
                         color: Color(0xFFC3CAE0), fontSize: 15)),
@@ -372,7 +379,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
                         const SizedBox(width: 5),
                       ],
                       Flexible(
-                        child: Text(label,
+                        child: EmojiText(label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(

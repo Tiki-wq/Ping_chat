@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
+import '../widgets/emoji_text.dart';
 import '../widgets/avatar.dart';
 
 /// Pick one person for a chat, or several for a group.
@@ -33,7 +34,7 @@ class NewChatScreen extends StatefulWidget {
 class _NewChatScreenState extends State<NewChatScreen> {
   static const _maxPeople = 50; // You included, as in the rules.
 
-  final _groupName = TextEditingController();
+  final _groupName = EmojiTextController();
   final List<AppUser> _selected = [];
   List<AppUser> _results = [];
   String _query = '';
@@ -165,7 +166,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: InputChip(
-                        label: Text(user.name),
+                        label: EmojiText(user.name),
                         onDeleted: () => _toggle(user),
                       ),
                     ),
@@ -221,7 +222,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(user.name,
+                  EmojiText(user.name,
                       style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w500,

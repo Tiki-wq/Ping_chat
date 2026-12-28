@@ -10,6 +10,7 @@ import '../services/call_session.dart';
 import '../services/chat_service.dart';
 import '../sounds.dart';
 import '../theme.dart';
+import '../widgets/emoji_text.dart';
 import '../time_format.dart';
 import '../voice_player.dart';
 import '../widgets/avatar.dart';
@@ -400,7 +401,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                   semanticLabel: 'Disappearing messages on'),
                             ),
                           Flexible(
-                            child: Text(
+                            child: EmojiText(
                               conversation.titleFor(_myId),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -444,7 +445,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   const TypingDots(),
                   if (conversation!.isGroup) ...[
                     const SizedBox(width: 8),
-                    Text(typing.map(_nameOf).join(', '),
+                    EmojiText(typing.map(_nameOf).join(', '),
                         style:
                             TextStyle(fontSize: 13, color: colors.secondary)),
                   ],
@@ -487,7 +488,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           child: Row(
             children: [
               Expanded(
-                child: Text('You blocked $name.',
+                child: EmojiText('You blocked $name.',
                     style: TextStyle(fontSize: 16, color: colors.secondary)),
               ),
               TextButton(
@@ -542,7 +543,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     if (messages.isEmpty) {
       return Center(
-        child: Text('Say hello 👋',
+        child: EmojiText('Say hello 👋',
             style: TextStyle(color: colors.secondary, fontSize: 16)),
       );
     }
@@ -581,7 +582,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (message.isNotice) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 8),
-        child: Text('${_nameOf(message.senderId)} ${message.text}',
+        child: EmojiText('${_nameOf(message.senderId)} ${message.text}',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 13, color: colors.secondary)),
       );
@@ -614,7 +615,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (isGroup && !isMine && startsRun)
           Padding(
             padding: const EdgeInsets.fromLTRB(60, 6, 16, 2),
-            child: Text(_conversation!.nameOf(message.senderId),
+            child: EmojiText(_conversation!.nameOf(message.senderId),
                 style: TextStyle(fontSize: 12, color: colors.secondary)),
           ),
         SwipeToReply(
