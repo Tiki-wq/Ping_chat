@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../data_saver.dart';
 import '../models.dart';
 import '../seen_stories.dart';
 import '../services/chat_service.dart';
@@ -41,10 +42,14 @@ BoxDecoration _backgroundOf(int color) => BoxDecoration(
 
 /// Where you write a story or add a photo.
 class NewStoryScreen extends StatefulWidget {
-  const NewStoryScreen({super.key, required this.service, required this.chats});
+  const NewStoryScreen(
+      {super.key, required this.service, required this.chats, this.text = ''});
 
   final ChatService service;
   final List<Conversation> chats;
+
+  /// Already written, such as the result of a game.
+  final String text;
 
   @override
   State<NewStoryScreen> createState() => _NewStoryScreenState();
@@ -53,7 +58,7 @@ class NewStoryScreen extends StatefulWidget {
 class _NewStoryScreenState extends State<NewStoryScreen> {
   static const _maxPhotoBytes = 800 * 1024;
 
-  final _text = EmojiTextController();
+  late final _text = EmojiTextController(text: widget.text);
   int _color = 0;
   Uint8List? _photo;
   bool _sending = false;
@@ -79,8 +84,10 @@ class _NewStoryScreenState extends State<NewStoryScreen> {
 
   Future<void> _pickPhoto(ImageSource source) async {
     try {
-      final file = await ImagePicker()
-          .pickImage(source: source, maxWidth: 1080, imageQuality: 60);
+      final file = await ImagePicker().pickImage(
+          source: source,
+          maxWidth: DataSaver.instance.photoWidth,
+          imageQuality: DataSaver.instance.photoQuality);
       if (file == null) return;
       final bytes = await file.readAsBytes();
       if (bytes.length > _maxPhotoBytes) {

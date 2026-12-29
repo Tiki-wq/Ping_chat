@@ -13,10 +13,21 @@ const chunks = (list, size) =>
   Array.from({ length: Math.ceil(list.length / size) }, (_, i) =>
     list.slice(i * size, (i + 1) * size));
 
+const PLAYS = {
+  whot: '🃏 Whot',
+  ludo: '🎲 Ludo',
+  trivia: '🇳🇬 Naija trivia',
+  song: '🎧 Guess the song',
+  charades: '🎭 Pidgin charades',
+  debate: '🍛 Jollof debate',
+};
+
 /** The same words the chat list uses. */
 export function preview(message) {
   if (message.expiresAt) return 'Disappearing message';
   if (message.poll) return `📊 ${message.poll.question}`;
+  if (message.event) return `📅 ${message.event.title}`;
+  if (message.play) return PLAYS[message.play.kind] ?? '🎮 A game';
   if (message.text) return message.text;
   if (message.image) return 'Photo';
   if (message.sticker) return 'Sticker';
@@ -67,7 +78,10 @@ export function createPush(db, messaging, now = Date.now) {
         const to = device.data().uid;
         return {
           token: device.id,
-          notification: write(to),
+          // Chats that are hidden or locked on that phone say nothing.
+          notification: (device.data().private ?? []).includes(conversationId)
+            ? { title: 'Ping', body: isCall ? 'Incoming call' : 'New message' }
+            : write(to),
           data: { type: isCall ? 'call' : 'message', conversationId, to },
           android: {
             priority: 'high',

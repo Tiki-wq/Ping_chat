@@ -19,6 +19,8 @@ Future<void> showMessageActions(
   VoidCallback? onEdit,
   VoidCallback? onForward,
   VoidCallback? onReport,
+  VoidCallback? onSave,
+  VoidCallback? onTranslate,
 }) {
   HapticFeedback.mediumImpact();
   final current = message.reactions[myId];
@@ -90,33 +92,43 @@ Future<void> showMessageActions(
                 ),
               ),
               const SizedBox(height: 10),
-              Container(
-                decoration: BoxDecoration(
-                  color: colors.field,
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Column(
-                  children: [
-                    action(CupertinoIcons.reply, 'Reply', onReply),
-                    if (message.text.isNotEmpty)
-                      action(
-                        CupertinoIcons.doc_on_doc,
-                        'Copy',
-                        () => Clipboard.setData(
-                            ClipboardData(text: message.text)),
-                      ),
-                    if (onForward != null)
-                      action(CupertinoIcons.arrowshape_turn_up_right, 'Forward',
-                          onForward),
-                    if (onEdit != null)
-                      action(CupertinoIcons.pencil, 'Edit', onEdit),
-                    if (onReport != null)
-                      action(CupertinoIcons.flag, 'Report', onReport,
-                          color: AppColors.danger),
-                    if (message.senderId == myId)
-                      action(CupertinoIcons.trash, 'Unsend', onUnsend,
-                          color: AppColors.danger),
-                  ],
+              // Scrolls on small phones and with large text.
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: colors.field,
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Column(
+                      children: [
+                        action(CupertinoIcons.reply, 'Reply', onReply),
+                        if (message.text.isNotEmpty)
+                          action(
+                            CupertinoIcons.doc_on_doc,
+                            'Copy',
+                            () => Clipboard.setData(
+                                ClipboardData(text: message.text)),
+                          ),
+                        if (onTranslate != null)
+                          action(CupertinoIcons.globe, 'Say it in English',
+                              onTranslate),
+                        if (onSave != null)
+                          action(CupertinoIcons.bookmark, 'Save', onSave),
+                        if (onForward != null)
+                          action(CupertinoIcons.arrowshape_turn_up_right,
+                              'Forward', onForward),
+                        if (onEdit != null)
+                          action(CupertinoIcons.pencil, 'Edit', onEdit),
+                        if (onReport != null)
+                          action(CupertinoIcons.flag, 'Report', onReport,
+                              color: AppColors.danger),
+                        if (message.senderId == myId)
+                          action(CupertinoIcons.trash, 'Unsend', onUnsend,
+                              color: AppColors.danger),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ],

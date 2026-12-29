@@ -4,8 +4,11 @@ import 'package:ping_chat/main.dart';
 import 'package:ping_chat/screens/chat_screen.dart';
 import 'package:ping_chat/services/demo_chat_service.dart';
 import 'package:ping_chat/services/push.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   const amina = PushTap(to: 'me', conversationId: 'amina_me', isCall: false);
 
   tearDown(() => Push.instance.tapped.value = null);

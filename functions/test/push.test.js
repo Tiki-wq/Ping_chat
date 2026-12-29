@@ -210,3 +210,23 @@ test('an archived chat stays quiet', async () => {
   await push.messageSent('a_b', 'm1', { senderId: 'a', text: 'Hello' });
   assert.deepEqual(sent, []);
 });
+
+test('events and games have their own words', () => {
+  assert.equal(preview({ event: { title: 'Beach day' } }), '📅 Beach day');
+  assert.equal(preview({ play: { kind: 'whot' } }), '🃏 Whot');
+  assert.equal(preview({ play: { kind: 'new one' } }), '🎮 A game');
+});
+
+test('a hidden or locked chat says nothing on that phone only', async () => {
+  const { push, sent } = setUp({
+    ...people,
+    'devices/b-phone': { uid: 'b', private: ['a_b'] },
+    'conversations/a_b': pair,
+  });
+  await push.messageSent('a_b', 'm1', { senderId: 'a', text: 'Secret' });
+  assert.deepEqual(sent.map((m) => m.notification), [
+    { title: 'Ping', body: 'New message' },
+    { title: 'Amina', body: 'Secret' },
+  ]);
+  assert.ok(!JSON.stringify(sent[0]).includes('Secret'));
+});
