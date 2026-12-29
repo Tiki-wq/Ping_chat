@@ -625,6 +625,8 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                       _entered = true;
                     });
                     return ListView.separated(
+                      // Room for the feedback button.
+                      padding: const EdgeInsets.only(bottom: 84),
                       physics: const AlwaysScrollableScrollPhysics(),
                       keyboardDismissBehavior:
                           ScrollViewKeyboardDismissBehavior.onDrag,

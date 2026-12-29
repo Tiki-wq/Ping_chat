@@ -55,6 +55,56 @@ service cloud.firestore {
         && request.resource.data.messageText.size() <= 300;
     }
 
+    // Who may read the feedback. Add people by hand in the Firebase console:
+    // a document in "admins" named after their User UID. Nobody can add
+    // themselves from the app.
+    function isAdmin() {
+      return signedIn()
+        && exists(/databases/$(db)/documents/admins/$(uid()));
+    }
+
+    match /admins/{userId} {
+      allow get: if signedIn() && uid() == userId;
+    }
+
+    match /feedback/{noteId} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['from', 'name', 'kind', 'text',
+             'device', 'hasPhoto', 'done', 'at'])
+        && request.resource.data.from == uid()
+        && request.resource.data.at == request.time
+        && request.resource.data.done == false
+        && request.resource.data.hasPhoto is bool
+        && request.resource.data.kind in ['problem', 'idea', 'other']
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 60
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 2000
+        && request.resource.data.device is string
+        && request.resource.data.device.size() <= 200;
+      // Your own only so that it goes away when you delete your account.
+      allow read, delete: if signedIn()
+        && (resource.data.from == uid() || isAdmin());
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['done'])
+        && request.resource.data.done is bool;
+
+      match /media/{mediaId} {
+        function note() {
+          return /databases/$(db)/documents/feedback/$(noteId);
+        }
+        allow get: if isAdmin();
+        allow create: if signedIn() && mediaId == 'photo'
+          && request.resource.data.keys().hasOnly(['bytes'])
+          && request.resource.data.bytes is bytes
+          && !exists(note())
+          && getAfter(note()).data.from == uid();
+        allow delete: if signedIn()
+          && (get(note()).data.from == uid() || isAdmin());
+      }
+    }
+
     match /users/{userId} {
       allow read: if signedIn();
       allow delete: if signedIn() && uid() == userId;

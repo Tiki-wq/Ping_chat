@@ -18,6 +18,7 @@ import '../widgets/photo_picker.dart';
 import '../widgets/settings_list.dart';
 import 'appearance_screen.dart';
 import 'edit_profile_screen.dart';
+import 'feedback_screen.dart';
 import 'hidden_chats_screen.dart';
 import 'people_screen.dart';
 import 'pin_screen.dart';
@@ -41,6 +42,29 @@ class _MeScreenState extends State<MeScreen> {
   /// Kept through signing out, while this screen is on its way off.
   late AppUser _lastMe = widget.service.me!;
   AppUser get _me => _lastMe = widget.service.me ?? _lastMe;
+
+  /// Null for everyone but the maker of Ping.
+  int? _feedback;
+
+  @override
+  void initState() {
+    super.initState();
+    _countFeedback();
+  }
+
+  Future<void> _countFeedback() async {
+    try {
+      final open = await widget.service.openFeedback();
+      if (mounted) setState(() => _feedback = open);
+    } catch (_) {
+      // Then the row is not there.
+    }
+  }
+
+  Future<void> _openFeedback() async {
+    await _push(FeedbackScreen(service: widget.service));
+    await _countFeedback();
+  }
 
   Future<void> _push(Widget screen, {bool full = false}) async {
     await Navigator.of(context).push(CupertinoPageRoute<void>(
@@ -101,7 +125,7 @@ class _MeScreenState extends State<MeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 28),
+        padding: const EdgeInsets.only(bottom: 84),
         children: [
           ProfileTop(
             user: _me,
@@ -217,6 +241,14 @@ class _MeScreenState extends State<MeScreen> {
               label: 'Hidden chats',
               onTap: _openHidden,
             ),
+            if (_feedback != null)
+              SettingsRow(
+                icon: CupertinoIcons.text_bubble_fill,
+                color: const Color(0xFF2F6BFF),
+                label: 'Feedback',
+                value: _feedback == 0 ? null : '$_feedback',
+                onTap: _openFeedback,
+              ),
             SettingsRow(
               icon: CupertinoIcons.square_arrow_right,
               color: AppColors.danger,

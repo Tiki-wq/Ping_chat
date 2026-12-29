@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 
+import '../feedback.dart';
 import '../hidden_chats.dart';
 import '../models.dart';
 import 'call_service.dart';
@@ -49,6 +50,17 @@ abstract class ChatService {
     String conversationId = '',
     Message? message,
   });
+
+  // Feedback about Ping. Everyone can send it, only its maker can read it.
+
+  Future<void> sendFeedback(NewFeedback note);
+
+  /// How much is still to do, or null if this account may not read it.
+  Future<int?> openFeedback();
+  Stream<List<FeedbackNote>> feedback();
+  Future<Uint8List?> feedbackPhoto(String id);
+  Future<void> setFeedbackDone(FeedbackNote note, bool done);
+  Future<void> deleteFeedback(FeedbackNote note);
 
   // Friends.
 
