@@ -63,9 +63,8 @@ class _SearchScreenState extends State<SearchScreen> {
     }
   }
 
-  String _name(String id) => id == widget.service.me!.id
-      ? 'You'
-      : widget.conversation.nameOf(id).split(' ').first;
+  String _name(String id) =>
+      id == widget.service.me!.id ? 'You' : widget.conversation.shortNameOf(id);
 
   void _open(Message message) {
     final all = _messages.where((m) => !m.isExpired).toList(growable: false);
@@ -281,8 +280,7 @@ class _AroundMessage extends StatelessWidget {
   Widget _row(BuildContext context, AppColors colors, Message message,
       {bool found = false}) {
     final isMine = message.senderId == service.me!.id;
-    final name =
-        isMine ? 'You' : conversation.nameOf(message.senderId).split(' ').first;
+    final name = isMine ? 'You' : conversation.shortNameOf(message.senderId);
     if (message.isNotice) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 8),

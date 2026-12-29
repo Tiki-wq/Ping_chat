@@ -3,16 +3,24 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
 
+import '../feedback.dart';
+import '../hidden_chats.dart';
 import '../models.dart';
+import '../nicknames.dart';
 import '../people.dart';
+import '../truth_or_dare.dart';
+import '../wallpapers.dart';
 import 'call_service.dart';
 import 'chat_service.dart';
+import 'community_service.dart';
+import 'game_service.dart';
 import 'group_call_service.dart';
 
 /// Sample people and chats, kept in memory. Everything resets on restart.
 class DemoChatService implements ChatService {
   DemoChatService() {
     People.instance.start(loadUser, loadGroupPhoto);
+    Wallpapers.instance.start(this);
     _seed();
   }
 
@@ -58,6 +66,48 @@ class DemoChatService implements ChatService {
 
   @override
   GroupCallService? get groupCalls => null;
+
+  @override
+  final GameService games = DemoGameService();
+
+  @override
+  final CommunityService communities = DemoCommunityService();
+
+  @override
+  final ValueNotifier<bool> offline = ValueNotifier(false);
+
+  final List<SavedMessage> _saved = [];
+
+  @override
+  Stream<List<SavedMessage>> savedMessages() => _watch(() => [..._saved]);
+
+  @override
+  Future<void> saveMessage(Conversation chat, Message message) async {
+    await dropSaved(message.id);
+    _saved.insert(
+        0,
+        SavedMessage(
+            id: message.id,
+            conversationId: chat.id,
+            from: chat.nameOf(message.senderId),
+            chat: chat.titleFor('me'),
+            text: message.preview,
+            at: DateTime.now()));
+    _notify();
+  }
+
+  @override
+  Future<void> dropSaved(String messageId) async {
+    _saved.removeWhere((m) => m.id == messageId);
+    _notify();
+  }
+
+  @override
+  Future<void> setBirthday(String birthday) async {
+    _me = _me!.copyWith(birthday: birthday);
+    People.instance.put(_me!);
+    _notify();
+  }
 
   @override
   AppUser? get me => _me;
@@ -287,11 +337,15 @@ class DemoChatService implements ChatService {
       id: 'm${_nextId++}',
       senderId: 'me',
       text: draft.text,
-      image: draft.image,
+      image: draft.isOnce ? null : draft.image,
+      isOnce: draft.isOnce,
+      game: draft.game,
       sticker: draft.sticker,
       gif: draft.gif,
       voice: draft.voice?.note,
       poll: draft.poll,
+      event: draft.event,
+      play: draft.play,
       isNotice: draft.isNotice,
       sentAt: DateTime.now(),
       expiresAt: vanish == null ? null : DateTime.now().add(vanish),
@@ -299,8 +353,25 @@ class DemoChatService implements ChatService {
       replySenderId: draft.replyTo?.senderId,
     );
     if (draft.voice != null) _sounds[message.id] = draft.voice!.sound;
+    if (draft.isOnce) {
+      // The other person sends it straight back, so both sides can be tried.
+      _photos[message.id] = draft.image!;
+      final back = 'm${_nextId++}';
+      _photos[back] = draft.image!;
+      Timer(const Duration(milliseconds: 1600), () {
+        _replace(id, message.id,
+            (m) => m.withOpened(conversation.othersThan('me').first));
+        _add(
+            id,
+            Message(
+                id: back,
+                senderId: conversation.othersThan('me').first,
+                sentAt: DateTime.now(),
+                isOnce: true));
+      });
+    }
     _add(id, message);
-    if (draft.isNotice) return;
+    if (draft.isNotice || draft.play != null) return;
     if (!conversation.isGroup) {
       final next = (_conversations[id]!.streak ?? const Streak())
           .after('me', conversation.othersThan('me').first, Streak.today);
@@ -319,6 +390,28 @@ class DemoChatService implements ChatService {
       _notify();
     });
     Timer(const Duration(milliseconds: 2800), () {
+      if (draft.game?.step == GameStep.ask) {
+        _add(
+            id,
+            Message(
+                id: 'm${_nextId++}',
+                senderId: other,
+                text: nextQuestion(GameStep.dare, const {}),
+                game: GameCard(GameStep.dare, answers: message.id),
+                sentAt: DateTime.now()));
+        return;
+      }
+      if (draft.replyTo?.game != null) {
+        _add(
+            id,
+            Message(
+                id: 'm${_nextId++}',
+                senderId: other,
+                text: 'Truth or dare?',
+                game: const GameCard(GameStep.ask),
+                sentAt: DateTime.now()));
+        return;
+      }
       _add(
         id,
         Message(
@@ -387,6 +480,70 @@ class DemoChatService implements ChatService {
   }
 
   @override
+  Future<void> setNickname(String userId, String name) async {
+    final now = {...Nicknames.instance.value}..remove(userId);
+    if (name.isNotEmpty) now[userId] = name;
+    Nicknames.instance.value = now;
+  }
+
+  @override
+  Future<Uint8List?> loadWallpaper(String conversationId) async =>
+      _photos['wall $conversationId'];
+
+  @override
+  Future<void> setWallpaper(String conversationId, Uint8List? photo) async {
+    if (photo == null) {
+      _photos.remove('wall $conversationId');
+    } else {
+      _photos['wall $conversationId'] = photo;
+    }
+  }
+
+  @override
+  Future<Uint8List> openOnce(Conversation conversation, Message message) async {
+    final photo = _photos.remove(message.id)!;
+    _replace(conversation.id, message.id, (m) => m.withOpened('me'));
+    return photo;
+  }
+
+  @override
+  final ValueNotifier<HiddenChats> hidden = ValueNotifier(const HiddenChats());
+
+  @override
+  Future<void> setChatHidden(String conversationId, bool hide) async {
+    final now = hidden.value;
+    hidden.value = HiddenChats(
+        ids: hide
+            ? {...now.ids, conversationId}
+            : ({...now.ids}..remove(conversationId)),
+        locked: now.locked,
+        salt: now.salt,
+        pinHash: now.pinHash);
+  }
+
+  @override
+  Future<void> setChatLocked(String conversationId, bool lock) async {
+    final now = hidden.value;
+    hidden.value = HiddenChats(
+        ids: now.ids,
+        locked: lock
+            ? {...now.locked, conversationId}
+            : ({...now.locked}..remove(conversationId)),
+        salt: now.salt,
+        pinHash: now.pinHash);
+  }
+
+  @override
+  Future<void> setHiddenPin(String pin) async {
+    final salt = HiddenChats.newSalt();
+    hidden.value = HiddenChats(
+        ids: hidden.value.ids,
+        locked: hidden.value.locked,
+        salt: salt,
+        pinHash: HiddenChats.hashPin(pin, salt));
+  }
+
+  @override
   Future<void> setTheme(String conversationId, String themeId) async =>
       _change(conversationId, (c) => c.copyWith(themeId: themeId));
 
@@ -448,7 +605,14 @@ class DemoChatService implements ChatService {
   Future<void> resetPassword(String email) async {}
 
   @override
+  Future<bool> isUsernameTaken(String username) async =>
+      _people.any((p) => p.username == username);
+
+  @override
   Future<void> deleteAccount(String password) => signOut();
+
+  @override
+  Future<void> checkPassword(String password) async {}
 
   @override
   final ValueNotifier<Map<String, String>> blocked = ValueNotifier(const {});
@@ -473,6 +637,81 @@ class DemoChatService implements ChatService {
     String conversationId = '',
     Message? message,
   }) async {}
+
+  final _feedbackPhotos = <String, Uint8List>{};
+  final _feedback = ValueNotifier<List<FeedbackNote>>([
+    FeedbackNote(
+        id: 'f1',
+        from: 'yusuf',
+        name: 'Yusuf Danladi',
+        kind: FeedbackKind.problem,
+        text: 'The ringtone keeps playing for a second after I answer.',
+        device: 'Calls page, web app, Android, 412 x 915, dark',
+        hasPhoto: false,
+        isDone: false,
+        at: DateTime.now().subtract(const Duration(hours: 3))),
+  ]);
+
+  @override
+  Future<void> sendFeedback(NewFeedback note) async {
+    final id = 'f${DateTime.now().microsecondsSinceEpoch}';
+    if (note.photo != null) _feedbackPhotos[id] = note.photo!;
+    _feedback.value = [
+      FeedbackNote(
+          id: id,
+          from: _me!.id,
+          name: _me!.name,
+          kind: note.kind,
+          text: note.text,
+          device: note.device,
+          hasPhoto: note.photo != null,
+          isDone: false,
+          at: DateTime.now()),
+      ..._feedback.value,
+    ];
+  }
+
+  @override
+  Future<int?> openFeedback() async =>
+      _feedback.value.where((n) => !n.isDone).length;
+
+  @override
+  Stream<List<FeedbackNote>> feedback() {
+    late final StreamController<List<FeedbackNote>> out;
+    void send() => out.add(_feedback.value);
+    out = StreamController(
+        onListen: () {
+          send();
+          _feedback.addListener(send);
+        },
+        onCancel: () => _feedback.removeListener(send));
+    return out.stream;
+  }
+
+  @override
+  Future<Uint8List?> feedbackPhoto(String id) async => _feedbackPhotos[id];
+
+  @override
+  Future<void> setFeedbackDone(FeedbackNote note, bool done) async =>
+      _feedback.value = [
+        for (final n in _feedback.value)
+          n.id != note.id
+              ? n
+              : FeedbackNote(
+                  id: n.id,
+                  from: n.from,
+                  name: n.name,
+                  kind: n.kind,
+                  text: n.text,
+                  device: n.device,
+                  hasPhoto: n.hasPhoto,
+                  isDone: done,
+                  at: n.at)
+      ];
+
+  @override
+  Future<void> deleteFeedback(FeedbackNote note) async =>
+      _feedback.value = _feedback.value.where((n) => n.id != note.id).toList();
 
   @override
   Future<void> setOnline(bool online) async {}

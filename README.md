@@ -42,7 +42,7 @@ For iPhone, add these to `ios/Runner/Info.plist`, or the app closes when you pic
    ```
 
    This replaces `lib/firebase_options.dart` with your own settings.
-5. Publish the rules and indexes. Friends, call history, mute and archive don't work without them:
+5. Publish the rules and indexes. Friends, call history, mute, archive, games, events, communities, birthdays and saved messages don't work without them:
 
    ```
    firebase deploy --only firestore:rules,firestore:indexes
@@ -52,65 +52,35 @@ For iPhone, add these to `ios/Runner/Info.plist`, or the app closes when you pic
 
 ## 3. Make calls reliable
 
-Phones on different networks often need a relay to reach each other. Ping uses a free shared relay, which is sometimes down. To use your own:
+Phones on different networks often need a relay to reach each other. Ping has its own on Cloudflare, with 1,000 GB free each month. Without it, calls use a free shared relay, which is sometimes down.
 
-1. Sign up at https://dashboard.metered.ca and add a TURN credential.
-2. Create a file called `relay.json` in this folder. Git ignores it, so the password stays off GitHub:
-
-   ```json
-   { "RELAY_USERNAME": "your username", "RELAY_PASSWORD": "your password" }
-   ```
-3. Add it whenever you run or build the app:
+1. In the Cloudflare dashboard, open **Realtime**, then **TURN Server**, and create a TURN key.
+2. Run this, and paste the key's ID and secret when it asks:
 
    ```
-   flutter run --dart-define-from-file=relay.json
+   sh notifications/relay.sh
    ```
-4. In Ping, open **Privacy and account** and press **Test calls** on both phones.
+3. Publish the web app again.
+4. In Ping, open **Privacy and account** and press **Test calls** on both phones. It says which relay was used.
 
-The login is still inside the finished app, as with any app that uses a relay this way, so set a usage limit on the relay account.
+The secret stays on the server. The app only gets a login that ends after a day. Never put the secret in this folder or on GitHub.
 
 The demo has no calls. To hear about calls while Ping is closed, turn on notifications below.
 
 ## 4. Turn on notifications
 
-Notifications tell people about messages and calls while Ping is closed, on Android and iPhone. Nothing is sent until you finish these steps. The web version only shows notifications while Ping is open in another tab, if you turn them on in the **Me** tab. Muted chats send none.
+The web app shows messages and calls while Ping is closed. A small server on Cloudflare's free plan sends them, so Firebase can stay on its free plan. You need Node 22 or newer.
 
-### Send them (needed for both)
+```
+sh notifications/setup.sh
+```
 
-1. In the Firebase console, move the project to the **Blaze** plan. Cloud Functions don't run without it. It is pay-as-you-go and needs a card, but includes a free monthly allowance. Set a budget alert at the same time: it emails you, but does not stop the spending.
-2. Install the packages, and run the tests:
+This puts the server online and saves its address in `lib/push_config.dart`. Run it again after every change in `notifications/`. Then publish the web app again.
 
-   ```
-   cd functions
-   npm install
-   npm test
-   cd ..
-   ```
-3. Publish the rules first, then the functions:
-
-   ```
-   firebase deploy --only firestore:rules
-   firebase deploy --only functions
-   ```
-
-   Always use `--only`. A plain `firebase deploy` also tries to publish the functions, and stops with an error if the project is not on Blaze.
-4. Build and install the app again on every phone. Sign in and allow notifications.
-
-### iPhone only
-
-You need a paid Apple Developer account. Without it, Ping still runs on an iPhone, but without notifications.
-
-1. In your Apple Developer account, open **Keys** and create a key with **Apple Push Notifications service**. Download the `.p8` file and keep it out of this folder.
-2. In the Firebase console, open **Project settings**, **Cloud Messaging**, and upload the key to the iPhone app.
-3. Open `ios/Runner.xcworkspace` in Xcode. Under **Runner**, **Signing & Capabilities**, choose your team and add **Push Notifications**.
-4. Test on a real iPhone.
-
-### What to expect
-
-- A call shows a notification that plays the ringtone once (the normal sound on iPhone). Tapping it opens Ping, which then rings as usual. It does not fill a locked screen or keep ringing.
-- Notifications show the name and the start of the message, also on the lock screen, and pass through Google and Apple. Disappearing messages only say "Disappearing message".
-- Unsending a message does not remove a notification that already arrived.
-- A phone that is force-stopped in Android's settings gets nothing until Ping is opened again.
+- Everyone turns notifications on for each device: in the strip above the chats, or in **Me**.
+- On an iPhone, Ping must be on the Home Screen first (iOS 16.4 or newer).
+- Muted and archived chats send nothing. Hidden chats never show a name or text.
+- The Android and iPhone apps don't get notifications yet.
 
 ## How the code is organised
 
@@ -119,9 +89,13 @@ You need a paid Apple Developer account. Without it, Ping still runs on an iPhon
 | `lib/services/chat_service.dart` | The list of everything a backend must do |
 | `lib/services/demo_chat_service.dart` | Sample data for the demo |
 | `lib/services/firebase_chat_service.dart` | Real accounts and messages |
-| `lib/services/push.dart` | Saves the phone for notifications, and opens the one you tapped |
-| `functions/` | Sends the notifications, from Cloud Functions |
+| `lib/services/push.dart` | Turns notifications on, and opens the one you tapped |
+| `notifications/` | The Cloudflare server that sends notifications |
 | `lib/screens/` | Sign in, chat list, new chat, conversation |
+| `lib/games/` | The rules of every game and its questions, without any screens |
+| `lib/services/game_service.dart` | Saves games, one move at a time |
+| `lib/services/community_service.dart` | Communities for states, schools and more |
+| `lib/chat_locks.dart` | Hidden and locked chats, the same on all your devices |
 | `lib/widgets/` | Bubbles, message box, reactions, avatars |
 | `firestore.rules` | Who may read and change what |
 | `firestore.indexes.json` | What Firestore needs to list past calls |
@@ -139,3 +113,6 @@ firebase deploy --only hosting
 - **Encryption:** chats are private to their members, but not end-to-end encrypted. The Firebase project owner can read them.
 - **Accounts:** add password reset, account deletion, and blocking and reporting. App stores expect these.
 - **Photos:** they are stored inside Firestore and limited to 800 KB. Move them to Firebase Storage as you grow.
+- **Chat PIN:** it keeps chats away from people who hold your phone. It does not encrypt them.
+- **Games:** the cards and words of a game are saved where everyone in the chat could read them with a changed app. Don't play for money.
+- **Scheduled messages:** they are kept on the device and go out while Ping is open. Sending them with Ping closed needs a server.

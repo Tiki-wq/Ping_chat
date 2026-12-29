@@ -9,6 +9,7 @@ import '../gif_config.dart';
 import '../models.dart';
 import '../stickers.dart';
 import '../theme.dart';
+import 'pidgin_sticker.dart';
 
 /// Lets you pick a sticker or a GIF. Returns null if you close it.
 Future<Draft?> showStickerSheet(BuildContext context) {
@@ -30,6 +31,7 @@ class StickerImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (pidginStickers.containsKey(id)) return PidginSticker(id, size: size);
     final words = stickers[id];
     // An old copy of Ping may not have a newer sticker.
     if (words == null) {
@@ -96,7 +98,7 @@ class _StickerSheetState extends State<_StickerSheet> {
         mainAxisSpacing: 6,
         crossAxisSpacing: 6,
         children: [
-          for (final id in stickers.keys)
+          for (final id in [...stickers.keys, ...pidginStickers.keys])
             InkWell(
               borderRadius: BorderRadius.circular(18),
               onTap: () => Navigator.pop(context, Draft(sticker: id)),

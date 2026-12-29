@@ -5,14 +5,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../data_saver.dart';
+import '../mentions.dart';
 import '../models.dart';
 import '../ongoing_call.dart';
 import '../services/mic_error.dart';
 import '../services/voice_recorder.dart';
 import '../theme.dart';
+import '../truth_or_dare.dart';
 import 'emoji_text.dart';
 import '../voice_player.dart';
+import 'event.dart';
 import 'menu.dart';
+import 'motion.dart';
 import 'poll.dart';
 import 'sticker_sheet.dart';
 import 'voice_bubble.dart';
@@ -35,6 +40,9 @@ class Composer extends StatefulWidget {
     this.onCancelEdit,
     this.draft = '',
     this.onDraft,
+    this.onGames,
+    this.onSchedule,
+    this.people = const [],
   });
 
   final ValueChanged<Draft> onSend;
@@ -52,6 +60,12 @@ class Composer extends StatefulWidget {
   final String draft;
   final ValueChanged<String>? onDraft;
 
+  final VoidCallback? onGames;
+  final void Function(String text, DateTime at)? onSchedule;
+
+  /// First names of the others in a group, to mention with an @.
+  final List<String> people;
+
   @override
   State<Composer> createState() => _ComposerState();
 }
@@ -62,6 +76,9 @@ class _ComposerState extends State<Composer> {
 
   final _text = EmojiTextController();
   Uint8List? _image;
+
+  /// The photo can be opened one time only.
+  bool _once = false;
 
   /// Put aside while you change an older message.
   String _keptText = '';
@@ -134,8 +151,10 @@ class _ComposerState extends State<Composer> {
   Future<void> _pick(ImageSource source) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final file = await ImagePicker()
-          .pickImage(source: source, maxWidth: 1080, imageQuality: 60);
+      final file = await ImagePicker().pickImage(
+          source: source,
+          maxWidth: DataSaver.instance.photoWidth,
+          imageQuality: DataSaver.instance.photoQuality);
       if (file == null) return;
       final bytes = await file.readAsBytes();
       if (bytes.length > _maxImageBytes) {
@@ -151,33 +170,128 @@ class _ComposerState extends State<Composer> {
   }
 
   Future<void> _attach() async {
-    final choice = await showPingMenu<String>(context, items: const [
-      MenuItem('camera', 'Take photo', CupertinoIcons.camera),
-      MenuItem(
+    final choice = await showPingMenu<String>(context, items: [
+      const MenuItem('camera', 'Take photo', CupertinoIcons.camera),
+      const MenuItem(
           'gallery', 'Choose from library', CupertinoIcons.photo_on_rectangle),
-      MenuItem('poll', 'Poll', CupertinoIcons.chart_bar_alt_fill),
+      if (widget.onGames != null)
+        const MenuItem('games', 'Games', CupertinoIcons.game_controller),
+      const MenuItem('game', 'Truth or dare', CupertinoIcons.question_circle),
+      const MenuItem('poll', 'Poll', CupertinoIcons.chart_bar_alt_fill),
+      const MenuItem('event', 'Event', CupertinoIcons.calendar),
+      if (widget.onSchedule != null)
+        const MenuItem('later', 'Send later', CupertinoIcons.clock),
     ]);
     if (choice == null || !mounted) return;
-    if (choice != 'poll') {
-      await _pick(
-          choice == 'camera' ? ImageSource.camera : ImageSource.gallery);
-      return;
+    switch (choice) {
+      case 'camera':
+        await _pick(ImageSource.camera);
+      case 'gallery':
+        await _pick(ImageSource.gallery);
+      case 'games':
+        widget.onGames!();
+      case 'game':
+        widget.onSend(
+            const Draft(text: 'Truth or dare?', game: GameCard(GameStep.ask)));
+      case 'poll':
+        final poll = await askForPoll(context);
+        if (poll != null && mounted) widget.onSend(Draft(poll: poll));
+      case 'event':
+        final event = await askForEvent(context);
+        if (event != null && mounted) widget.onSend(Draft(event: event));
+      case 'later':
+        await _later();
     }
-    final poll = await askForPoll(context);
-    if (poll != null && mounted) widget.onSend(Draft(poll: poll));
   }
+
+  /// Uses the words in the box, or asks for some.
+  Future<void> _later() async {
+    var text = _text.text.trim();
+    final typed = text.isNotEmpty;
+    if (!typed) {
+      final asked = await askForText(context,
+          title: 'Send later', value: '', maxLength: 1000, action: 'Next');
+      text = asked?.trim() ?? '';
+      if (text.isEmpty || !mounted) return;
+    }
+    final at = await pickTime(context,
+        title: 'When should it go out?',
+        message: 'Ping sends it from this device, so keep Ping open around '
+            'that time. If it is closed, it goes out when you open it.',
+        start: nextHour(),
+        action: 'Schedule');
+    if (at == null || !mounted) return;
+    if (typed) {
+      _stopTyping();
+      setState(_text.clear);
+    }
+    widget.onSchedule!(text, at);
+  }
+
+  /// Names that fit the @ you are typing.
+  List<String> get _mentions {
+    if (widget.people.isEmpty) return const [];
+    final typing = typingMention(_text.text, _text.selection.baseOffset);
+    if (typing == null) return const [];
+    return [
+      for (final name in {everyone, ...widget.people})
+        if (name.toLowerCase().startsWith(typing.toLowerCase())) name,
+    ];
+  }
+
+  void _mention(String name) {
+    final cursor = _text.selection.baseOffset;
+    final start = _text.text.lastIndexOf('@', cursor - 1);
+    final before = '${_text.text.substring(0, start)}@$name ';
+    _text.value = TextEditingValue(
+        text: before + _text.text.substring(cursor),
+        selection: TextSelection.collapsed(offset: before.length));
+    setState(() {});
+    widget.focusNode.requestFocus();
+  }
+
+  Widget _mentionBar(AppColors colors, List<String> names) => SizedBox(
+        height: 44,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(10, 0, 0, 8),
+          children: [
+            for (final name in names)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Pressable(
+                  onTap: () => _mention(name),
+                  child: Container(
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                        color: colors.field,
+                        borderRadius: BorderRadius.circular(18)),
+                    child: EmojiText('@$name',
+                        style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w600,
+                            color: colors.tint)),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
 
   void _send() {
     if (!_canSend) return;
     final text = _text.text.trim();
     final image = _image;
+    final once = _once && image != null;
     _idle?.cancel();
     _typingSentAt = null; // Sending a message also clears the typing state.
     setState(() {
       _text.clear();
       _image = null;
+      _once = false;
     });
-    widget.onSend(Draft(text: text, image: image));
+    widget.onSend(Draft(text: text, image: image, isOnce: once));
   }
 
   Future<void> _sticker() async {
@@ -270,6 +384,7 @@ class _ComposerState extends State<Composer> {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
+    final mentions = _mentions;
     return SafeArea(
       top: false,
       child: Padding(
@@ -277,6 +392,7 @@ class _ComposerState extends State<Composer> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (mentions.isNotEmpty) _mentionBar(colors, mentions),
             if (widget.editing != null)
               _bar(colors, CupertinoIcons.pencil, 'Editing message',
                   widget.editing!.text, 'Cancel edit', widget.onCancelEdit)
@@ -293,7 +409,7 @@ class _ComposerState extends State<Composer> {
               children: [
                 if (_voice == _Voice.off && widget.editing == null)
                   IconButton(
-                    tooltip: 'Add a photo or poll',
+                    tooltip: 'Add something',
                     onPressed: _attach,
                     icon: Icon(CupertinoIcons.plus_circle_fill,
                         color: colors.secondary),
@@ -309,7 +425,7 @@ class _ComposerState extends State<Composer> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (_image != null) _photoPreview(),
+                              if (_image != null) _photoPreview(colors),
                               Row(
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
@@ -498,23 +614,64 @@ class _ComposerState extends State<Composer> {
     );
   }
 
-  Widget _photoPreview() {
+  Widget _photoPreview(AppColors colors) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-      child: Stack(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: Image.memory(_image!,
-                width: 120, height: 120, fit: BoxFit.cover),
+          Stack(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Image.memory(_image!,
+                    width: 120, height: 120, fit: BoxFit.cover),
+              ),
+              Positioned(
+                top: 4,
+                right: 4,
+                child: GestureDetector(
+                  onTap: () => setState(() {
+                    _image = null;
+                    _once = false;
+                  }),
+                  child: const Icon(CupertinoIcons.xmark_circle_fill,
+                      color: Colors.white, size: 26, semanticLabel: 'Remove'),
+                ),
+              ),
+            ],
           ),
-          Positioned(
-            top: 4,
-            right: 4,
-            child: GestureDetector(
-              onTap: () => setState(() => _image = null),
-              child: const Icon(CupertinoIcons.xmark_circle_fill,
-                  color: Colors.white, size: 26, semanticLabel: 'Remove'),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Semantics(
+              button: true,
+              toggled: _once,
+              child: GestureDetector(
+                onTap: () => setState(() => _once = !_once),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  decoration: BoxDecoration(
+                    color: _once ? AppColors.accent : colors.background,
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.looks_one_outlined,
+                          size: 21, color: _once ? Colors.white : colors.text),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text('View once',
+                            style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: _once ? Colors.white : colors.text)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
         ],

@@ -4,8 +4,14 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../alerts.dart';
+import '../chat_locks.dart';
 import '../drafts.dart';
+import '../mentions.dart';
+import '../scheduled.dart';
+import '../widgets/offline_bar.dart';
+import 'games_screen.dart';
 import '../models.dart';
+import '../nicknames.dart';
 import '../ongoing_call.dart';
 import '../people.dart';
 import '../services/call_service.dart';
@@ -16,9 +22,11 @@ import '../sounds.dart';
 import '../theme.dart';
 import '../widgets/emoji_text.dart';
 import '../time_format.dart';
+import '../widgets/add_to_home.dart';
 import '../widgets/avatar.dart';
 import '../widgets/menu.dart';
 import '../widgets/motion.dart';
+import '../widgets/pin_pad.dart';
 import '../widgets/pull_to_refresh.dart';
 import '../widgets/story_row.dart';
 import 'call_screen.dart';
@@ -65,7 +73,6 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
   /// Only the first list plays the entrance animation.
   bool _entered = false;
   Map<String, int>? _unread;
-  List<Suggestion> _suggestions = [];
   StreamSubscription<Call>? _callsSub;
 
   StreamSubscription<List<Story>>? _storySub;
@@ -79,9 +86,13 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _locks.start(widget.service);
+    _locks.addListener(_redraw);
     SeenStories.instance.load();
     WidgetsBinding.instance.addObserver(this);
     widget.service.blocked.addListener(_redraw);
+    widget.service.hidden.addListener(_hiddenChanged);
+    Nicknames.instance.addListener(_hiddenChanged);
     widget.service.friends.addListener(_friendsChanged);
     _setOnline(true);
     _online = Timer.periodic(const Duration(minutes: 2), (_) {
@@ -91,6 +102,8 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
         widget.service.calls?.incoming().listen(_ring, onError: (Object _) {});
     Push.instance.tapped.addListener(_openTapped);
     OngoingCall.instance.addListener(_openTapped);
+    OngoingCall.instance.wantsGames.addListener(_openCallGames);
+    ScheduledMessages.instance.start(widget.service);
     Drafts.instance.addListener(_redraw);
     WidgetsBinding.instance.addPostFrameCallback((_) => _openTapped());
   }
@@ -100,9 +113,14 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     Push.instance.tapped.removeListener(_openTapped);
     OngoingCall.instance.removeListener(_openTapped);
+    OngoingCall.instance.wantsGames.removeListener(_openCallGames);
+    ScheduledMessages.instance.stop();
     Drafts.instance.removeListener(_redraw);
+    _locks.removeListener(_redraw);
     _typingOver?.cancel();
     widget.service.blocked.removeListener(_redraw);
+    widget.service.hidden.removeListener(_hiddenChanged);
+    Nicknames.instance.removeListener(_hiddenChanged);
     widget.service.friends.removeListener(_friendsChanged);
     _online?.cancel();
     _callsSub?.cancel();
@@ -135,9 +153,41 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     if (mounted && _unread != null) _watchStories(_chats);
   }
 
+  final _locks = ChatLocks.instance;
+
+  void _choose(_Show show) {
+    setState(() => _show = show);
+  }
+
   void _redraw() {
     if (mounted) setState(() {});
   }
+
+  /// Every chat that you did not hide.
+  List<Conversation> get _shown => [
+        for (final c in _chats)
+          if (!_locks.isHidden(c.id)) c
+      ];
+
+  void _hiddenChanged() {
+    if (!mounted) return;
+    setState(() {});
+    if (!_locks.isReady) return;
+    widget.chats.value = _shown;
+    // Notifications use your own names, and never name a hidden chat.
+    Push.instance
+        .remember(names: Nicknames.instance.value, hidden: _locks.private);
+    _openTapped();
+  }
+
+  /// Stories of people whose chat you hid would give them away.
+  bool _showsStory(Story s) =>
+      !widget.service.blocked.value.containsKey(s.ownerId) &&
+      !_chats.any((c) =>
+          !c.isGroup &&
+          c.members.contains(s.ownerId) &&
+          s.ownerId != _me.id &&
+          _locks.isHidden(c.id));
 
   void _setOnline(bool value) =>
       widget.service.setOnline(value).catchError((Object _) {});
@@ -154,8 +204,12 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       _leftAt = DateTime.now();
     } else if (DateTime.now().difference(_leftAt) >
         const Duration(seconds: 30)) {
-      // The connection may have died in the meantime.
-      _reload().ignore();
+      _locks.lock();
+      // The connection may have died in the meantime. After a longer time,
+      // stories and profiles may have changed too.
+      final long =
+          DateTime.now().difference(_leftAt) > const Duration(minutes: 15);
+      (long ? _reload() : widget.service.refresh()).ignore();
     }
   }
 
@@ -167,9 +221,12 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       return;
     }
     calls.busy = true;
-    Alerts.instance.show(call.callerName,
-        call.video ? 'Incoming video call' : 'Incoming voice call',
-        tag: 'call');
+    if (Push.instance.state != PushState.on) {
+      Alerts.instance.show(
+          Nicknames.instance.value[call.callerId] ?? call.callerName,
+          call.video ? 'Incoming video call' : 'Incoming voice call',
+          tag: 'call');
+    }
     OngoingCall.instance.show(IncomingCall(calls: calls, call: call));
   }
 
@@ -182,7 +239,8 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     _chats = chats;
     // Not during a screen update.
     scheduleMicrotask(() {
-      if (mounted) widget.chats.value = chats;
+      if (mounted && _locks.isReady) widget.chats.value = _shown;
+      _openTapped();
     });
     _typingOver?.cancel();
     if (chats.any((c) => c.typingNow(_me.id).isNotEmpty)) {
@@ -190,19 +248,23 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     }
     _watchStories(chats);
     _ringGroupCalls(chats);
-    if (before == null) {
-      _loadSuggestions(chats);
-    } else {
+    if (before != null) {
       final fresh = chats.where((c) =>
+          !_locks.isHidden(c.id) &&
           !c.mutedBy.contains(_me.id) &&
           !c.archivedBy.contains(_me.id) &&
           (now[c.id] ?? 0) > (before[c.id] ?? 0));
       if (fresh.isNotEmpty) Sounds.instance.receive();
-      for (final c in fresh) {
-        Alerts.instance.show(c.titleFor(_me.id), c.lastText,
+      // Real notifications come from the server, so nothing shows twice.
+      for (final c in Push.instance.state == PushState.on
+          ? const <Conversation>[]
+          : fresh) {
+        final private = _locks.isPrivate(c.id);
+        Alerts.instance.show(private ? 'Ping' : c.titleFor(_me.id),
+            private ? 'New message' : c.lastText,
             tag: c.id,
             onOpen: () => Push.instance.tapped.value =
-                PushTap(to: _me.id, conversationId: c.id, isCall: false));
+                PushTap(to: _me.id, conversationId: c.id));
       }
     }
     return chats;
@@ -251,7 +313,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       fullscreenDialog: true,
       builder: (_) => IncomingGroupCall(
         title: chat.titleFor(_me.id),
-        callerName: chat.nameOf(call.startedBy).split(' ').first,
+        callerName: chat.shortNameOf(call.startedBy),
         video: call.video,
         stillGoing: widget.service
             .conversation(chat.id)
@@ -265,11 +327,12 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
 
   String _nameOf(String userId) {
     for (final c in _chats) {
-      final name = c.names[userId];
-      if (name != null) return name;
+      if (c.names.containsKey(userId)) return c.nameOf(userId);
     }
     // A friend you have not chatted with yet.
-    return People.instance.find(userId)?.name ?? 'Someone';
+    return Nicknames.instance.value[userId] ??
+        People.instance.find(userId)?.name ??
+        'Someone';
   }
 
   Future<void> _editNote() async {
@@ -348,6 +411,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     final pinned = chat.pinnedBy.contains(_me.id);
     final muted = chat.mutedBy.contains(_me.id);
     final archived = chat.archivedBy.contains(_me.id);
+    final locked = _locks.isLocked(chat.id);
     final choice = await showPingMenu<String>(
       context,
       header: Padding(
@@ -362,12 +426,15 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
             muted ? CupertinoIcons.bell : CupertinoIcons.bell_slash),
         MenuItem('archive', archived ? 'Move back to chats' : 'Archive',
             CupertinoIcons.archivebox),
+        MenuItem('lock', locked ? 'Remove the lock' : 'Lock with a PIN',
+            locked ? CupertinoIcons.lock_open : CupertinoIcons.lock),
+        const MenuItem('hide', 'Hide chat', CupertinoIcons.eye_slash),
         if ((chat.unread[_me.id] ?? 0) > 0)
           const MenuItem(
               'read', 'Mark as read', CupertinoIcons.checkmark_circle),
       ],
     );
-    if (choice == null) return;
+    if (choice == null || !mounted) return;
     final service = widget.service;
     try {
       switch (choice) {
@@ -377,6 +444,10 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
           await service.setMuted(chat.id, !muted);
         case 'archive':
           await service.setArchived(chat.id, !archived);
+        case 'lock':
+          await toggleLocked(context, service, chat);
+        case 'hide':
+          await toggleHidden(context, service, chat);
         case 'read':
           await service.markRead(chat.id);
       }
@@ -387,20 +458,12 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _loadSuggestions(List<Conversation> chats) async {
-    try {
-      final people = await widget.service.suggestedPeople(chats);
-      if (mounted) setState(() => _suggestions = people);
-    } catch (_) {
-      // Suggestions are an extra, so everything works without them.
-    }
-  }
-
   /// Opens the chat of a notification. A call that is still ringing then
   /// shows on top by itself, like any other call.
   void _openTapped() {
     final tap = Push.instance.tapped.value;
-    if (tap == null || !mounted) return;
+    if (tap == null || !mounted || !_locks.isReady) return;
+    if (_unread == null) return; // The chats are still loading.
     if (tap.to != _me.id) {
       Push.instance.tapped.value = null;
       return;
@@ -421,6 +484,20 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// Games during a call: the call has shrunk to its small window by now.
+  Future<void> _openCallGames() async {
+    final id = OngoingCall.instance.wantsGames.value;
+    if (id == null || !mounted) return;
+    OngoingCall.instance.wantsGames.value = null;
+    final chat = _chats.where((c) => c.id == id).firstOrNull;
+    if (chat == null) return;
+    if (_locks.needsPin(id)) {
+      final isRight = await askForPin(context, widget.service);
+      if (!isRight || !mounted) return;
+    }
+    openGames(context, widget.service, chat);
+  }
+
   void _open(String conversationId) {
     Navigator.of(context).push(CupertinoPageRoute<void>(
       settings: RouteSettings(name: 'chat/$conversationId'),
@@ -434,7 +511,8 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       fullscreenDialog: true,
       builder: (_) => NewChatScreen(
         service: widget.service,
-        suggested: _suggestions.map((s) => s.user).toList(),
+        // Only read when this page opens, because every person counts.
+        suggest: () => widget.service.suggestedPeople(_chats),
       ),
     ));
     if (id != null && mounted) _open(id);
@@ -445,6 +523,8 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     final shown = all.where((c) {
       // A one-to-one chat appears once it has a first message.
       if (!c.isGroup && c.lastText.isEmpty) return false;
+      final hidden = _locks.isHidden(c.id);
+      if (hidden) return false;
       final archived = c.archivedBy.contains(_me.id);
       if (q.isEmpty) {
         final fits = switch (_show) {
@@ -457,7 +537,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       }
       return q.isEmpty ||
           c.titleFor(_me.id).toLowerCase().contains(q) ||
-          c.lastText.toLowerCase().contains(q);
+          (!_locks.isLocked(c.id) && c.lastText.toLowerCase().contains(q));
     }).toList();
     bool pinned(Conversation c) => c.pinnedBy.contains(_me.id);
     return [...shown.where(pinned), ...shown.where((c) => !pinned(c))];
@@ -499,20 +579,22 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                 style: TextStyle(color: colors.text, fontSize: 17),
               ),
             ),
+            if (_filter.isEmpty) const SetupStrip(),
             if (_filter.isEmpty)
               StoryRow(
                 me: _me,
-                stories: _stories
-                    .where((s) =>
-                        !widget.service.blocked.value.containsKey(s.ownerId))
-                    .toList(),
+                stories: _stories.where(_showsStory).toList(),
                 nameOf: _nameOf,
                 onAdd: _newStory,
                 onOpen: _openStory,
                 people: {
                   ...widget.service.friends.value.ids,
                   ...widget.service.follows.value.following,
-                }.difference(widget.service.blocked.value.keys.toSet()),
+                }
+                    .difference(widget.service.blocked.value.keys.toSet())
+                    .where((id) =>
+                        !widget.service.hidden.value.hidesChatWith(id, _me.id))
+                    .toSet(),
                 onNote: _editNote,
                 onProfile: (id) => openProfile(
                     context,
@@ -520,6 +602,8 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                     People.instance.find(id) ??
                         AppUser(id: id, name: _nameOf(id), username: '')),
               ),
+            OfflineBar(widget.service),
+            if (_filter.isEmpty) _birthdays(colors),
             if (_filter.isEmpty) _chips(colors),
             Expanded(
               child: PullToRefresh(
@@ -530,11 +614,12 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                     if (snapshot.hasError) {
                       return _notice(colors, 'Could not load your chats.');
                     }
-                    if (!snapshot.hasData) {
+                    if (!snapshot.hasData || !_locks.isReady) {
                       return const Center(child: CupertinoActivityIndicator());
                     }
                     final chats = _visible(snapshot.data!);
-                    if (chats.isEmpty) {
+                    final folders = _folders(colors);
+                    if (chats.isEmpty && folders.isEmpty) {
                       return _notice(
                           colors,
                           _filter.isNotEmpty
@@ -553,18 +638,24 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                       _entered = true;
                     });
                     return ListView.separated(
+                      // Room for the feedback button.
+                      padding: const EdgeInsets.only(bottom: 84),
                       physics: const AlwaysScrollableScrollPhysics(),
                       keyboardDismissBehavior:
                           ScrollViewKeyboardDismissBehavior.onDrag,
-                      itemCount: chats.length,
+                      itemCount: chats.length + folders.length,
                       separatorBuilder: (_, __) =>
                           Divider(height: 1, indent: 82, color: colors.divider),
-                      itemBuilder: (_, i) => _entered
-                          ? _tile(colors, chats[i])
-                          : FadeSlideIn(
-                              key: ValueKey(chats[i].id),
-                              index: i,
-                              child: _tile(colors, chats[i])),
+                      itemBuilder: (_, i) {
+                        if (i < folders.length) return folders[i];
+                        final chat = chats[i - folders.length];
+                        return _entered
+                            ? _tile(colors, chat)
+                            : FadeSlideIn(
+                                key: ValueKey(chat.id),
+                                index: i,
+                                child: _tile(colors, chat));
+                      },
                     );
                   },
                 ),
@@ -576,11 +667,125 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Friends whose birthday is today.
+  Widget _birthdays(AppColors colors) => ListenableBuilder(
+        listenable: People.instance,
+        builder: (context, _) {
+          final today = DateTime.now();
+          final people = [
+            for (final id in widget.service.friends.value.ids)
+              if (People.instance.find(id) case final user?
+                  when user.hasBirthdayOn(today))
+                user,
+          ];
+          if (people.isEmpty) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: Column(
+              children: [
+                for (final user in people.take(3))
+                  Pressable(
+                    onTap: () => openChatWith(context, widget.service, user),
+                    child: Container(
+                      margin: const EdgeInsets.only(top: 6),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 11),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                            colors: [Color(0xFFB52A78), Color(0xFF7A4DF3)]),
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Row(
+                        children: [
+                          const EmojiText('🎂', style: TextStyle(fontSize: 22)),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: EmojiText(
+                                'It’s ${shortName(user.id, user.name)}’s '
+                                'birthday. Say something nice!',
+                                style: const TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      );
+
+  /// Archived chats, above the others. Hidden ones are not mentioned here:
+  /// they are in Me, so nobody sees that you have any.
+  List<Widget> _folders(AppColors colors) {
+    if (_show != _Show.all || _filter.isNotEmpty) return const [];
+    bool isShown(Conversation c) => c.isGroup || c.lastText.isNotEmpty;
+    final archived = _chats
+        .where((c) =>
+            isShown(c) &&
+            c.archivedBy.contains(_me.id) &&
+            !_locks.isHidden(c.id))
+        .toList();
+    final unread = archived.where((c) => (c.unread[_me.id] ?? 0) > 0).length;
+    return [
+      if (archived.isNotEmpty)
+        _folder(
+            colors,
+            CupertinoIcons.archivebox_fill,
+            'Archived',
+            unread > 0 ? '$unread new' : '${archived.length}',
+            () => _choose(_Show.archived)),
+    ];
+  }
+
+  Widget _folder(AppColors colors, IconData icon, String label, String value,
+          VoidCallback onTap) =>
+      Semantics(
+        button: true,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 9, 16, 9),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 54,
+                  child: Center(
+                    child: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                          shape: BoxShape.circle, color: colors.field),
+                      child: Icon(icon, size: 19, color: colors.tint),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(label,
+                      style: TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w600,
+                          color: colors.text)),
+                ),
+                if (value.isEmpty)
+                  Icon(CupertinoIcons.lock_fill,
+                      size: 15,
+                      color: colors.secondary,
+                      semanticLabel: 'Needs your PIN')
+                else
+                  Text(value,
+                      style: TextStyle(fontSize: 15, color: colors.secondary)),
+              ],
+            ),
+          ),
+        ),
+      );
+
   Widget _chips(AppColors colors) {
-    final archivedUnread = _chats
-        .where(
-            (c) => c.archivedBy.contains(_me.id) && (c.unread[_me.id] ?? 0) > 0)
-        .length;
     return SizedBox(
       height: 46,
       child: ListView(
@@ -588,30 +793,28 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
         padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
         children: [
           for (final show in _Show.values)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: Pressable(
-                selected: show == _show,
-                onTap: () => setState(() => _show = show),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  alignment: Alignment.center,
-                  padding: const EdgeInsets.symmetric(horizontal: 15),
-                  decoration: BoxDecoration(
-                    color: show == _show ? AppColors.accent : colors.field,
-                    borderRadius: BorderRadius.circular(18),
+            if (show.index < _Show.archived.index || show == _show)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Pressable(
+                  selected: show == _show,
+                  onTap: () => _choose(show),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.symmetric(horizontal: 15),
+                    decoration: BoxDecoration(
+                      color: show == _show ? AppColors.accent : colors.field,
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Text(show.label,
+                        style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: show == _show ? Colors.white : colors.text)),
                   ),
-                  child: Text(
-                      show == _Show.archived && archivedUnread > 0
-                          ? '${show.label}  $archivedUnread'
-                          : show.label,
-                      style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w600,
-                          color: show == _show ? Colors.white : colors.text)),
                 ),
               ),
-            ),
         ],
       ),
     );
@@ -640,16 +843,19 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     final unread = c.unread[_me.id] ?? 0;
     final typing = c.typingNow(_me.id).isNotEmpty;
 
-    final draft = unread > 0 ? '' : Drafts.instance.of(c.id);
+    final locked = _locks.isLocked(c.id);
+    final draft = unread > 0 || locked ? '' : Drafts.instance.of(c.id);
 
     var preview = c.lastText.isEmpty ? 'New group' : c.lastText;
     if (c.lastText.isNotEmpty) {
       if (c.lastSenderId == _me.id) {
         preview = 'You: $preview';
       } else if (c.isGroup) {
-        preview = '${c.nameOf(c.lastSenderId).split(' ').first}: $preview';
+        preview = '${c.shortNameOf(c.lastSenderId)}: $preview';
       }
     }
+
+    if (locked) preview = unread > 0 ? 'New message' : 'Locked chat';
 
     return InkWell(
       onTap: () => _open(c.id),
@@ -687,6 +893,14 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                                 style: TextStyle(
                                     fontSize: 13.5, color: colors.text)),
                           ),
+                        ),
+                      if (locked)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 5),
+                          child: Icon(CupertinoIcons.lock_fill,
+                              size: 14,
+                              color: colors.secondary,
+                              semanticLabel: 'Locked'),
                         ),
                       if (c.mutedBy.contains(_me.id))
                         Padding(
@@ -734,6 +948,20 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                           ),
                         ),
                       ),
+                      if (unread > 0 &&
+                          c.isGroup &&
+                          !locked &&
+                          c.lastSenderId != _me.id &&
+                          isMentioned(c.lastText, _me.name))
+                        Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: Text('@',
+                              semanticsLabel: 'You were mentioned',
+                              style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  color: colors.tint)),
+                        ),
                       if (unread > 0)
                         Container(
                           margin: const EdgeInsets.only(left: 10),
