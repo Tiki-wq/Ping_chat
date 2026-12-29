@@ -48,3 +48,9 @@ app.*.map.json
 *.jks
 *.keystore
 key.properties
+
+# Your own call relay login
+/relay.json
+
+# Cloud Functions packages
+node_modules/

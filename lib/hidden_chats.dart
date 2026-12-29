@@ -21,6 +21,10 @@ class HiddenChats {
   final String pinHash;
   final bool isLoaded;
 
+  /// True if your one-to-one chat with this person is hidden.
+  bool hidesChatWith(String userId, String myId) =>
+      ids.contains(([userId, myId]..sort()).join('_'));
+
   bool get hasPin => pinHash.isNotEmpty;
 
   bool matches(String pin) => hasPin && hashPin(pin, salt) == pinHash;

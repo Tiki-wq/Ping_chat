@@ -146,8 +146,7 @@ class _PinScreenState extends State<PinScreen> {
           padding: const EdgeInsets.fromLTRB(28, 0, 28, 60),
           child: Column(
             children: [
-              const Icon(CupertinoIcons.lock_fill,
-                  size: 38, color: AppColors.accent),
+              Icon(CupertinoIcons.lock_fill, size: 38, color: colors.tint),
               const SizedBox(height: 16),
               Text(title,
                   style: TextStyle(

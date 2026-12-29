@@ -1,8 +1,14 @@
+import 'dart:typed_data';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../services/chat_service.dart';
 import '../theme.dart';
+import '../widgets/avatar.dart';
+import '../widgets/menu.dart';
+import '../widgets/motion.dart';
+import '../widgets/photo_picker.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key, required this.service});
@@ -22,6 +28,7 @@ class _AuthScreenState extends State<AuthScreen> {
   bool _creating = false;
   bool _busy = false;
   String? _error;
+  Uint8List? _photo;
 
   @override
   void dispose() {
@@ -35,6 +42,7 @@ class _AuthScreenState extends State<AuthScreen> {
   Future<void> _submit() async {
     if (_busy || !_form.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
+    final messenger = ScaffoldMessenger.of(context);
     setState(() {
       _busy = true;
       _error = null;
@@ -47,6 +55,16 @@ class _AuthScreenState extends State<AuthScreen> {
           email: _email.text.trim(),
           password: _password.text,
         );
+        // The account is there, so a photo that fails can be added later.
+        if (_photo != null) {
+          await widget.service
+              .updateProfile(name: _name.text.trim(), bio: '', photo: _photo)
+              .catchError((Object _) {
+            messenger.showSnackBar(const SnackBar(
+                content: Text('Your photo was not saved. You can add it in '
+                    'the Me tab.')));
+          });
+        }
       } else {
         await widget.service
             .signIn(email: _email.text.trim(), password: _password.text);
@@ -58,6 +76,41 @@ class _AuthScreenState extends State<AuthScreen> {
     }
     if (mounted) setState(() => _busy = false);
   }
+
+  Future<void> _pickPhoto() async {
+    final picked = await pickSmallPhoto(context, hasPhoto: _photo != null);
+    if (picked != null && mounted) setState(() => _photo = picked.bytes);
+  }
+
+  Widget _photoButton(AppColors colors) => Center(
+        child: Pressable(
+          label: _photo == null
+              ? 'Add a profile picture'
+              : 'Change your profile picture',
+          onTap: _busy ? null : _pickPhoto,
+          child: Column(
+            children: [
+              Container(
+                width: 92,
+                height: 92,
+                decoration:
+                    BoxDecoration(shape: BoxShape.circle, color: colors.field),
+                child: _photo == null
+                    ? Icon(CupertinoIcons.camera_fill,
+                        color: colors.secondary, size: 30)
+                    : Avatar(name: '', size: 92, photo: _photo),
+              ),
+              const SizedBox(height: 8),
+              Text(_photo == null ? 'Add a profile picture' : 'Change photo',
+                  style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: colors.tint)),
+              const SizedBox(height: 18),
+            ],
+          ),
+        ),
+      );
 
   Future<void> _forgot() async {
     final email = _email.text.trim();
@@ -72,17 +125,14 @@ class _AuthScreenState extends State<AuthScreen> {
     try {
       await widget.service.resetPassword(email);
       if (!mounted) return;
-      await showCupertinoDialog<void>(
-        context: context,
-        builder: (dialog) => CupertinoAlertDialog(
-          title: const Text('Check your email'),
-          content: Text('If $email has a Ping account, we sent a link to '
-              'choose a new password. Look in your spam folder too.'),
-          actions: [
-            CupertinoDialogAction(
-                onPressed: () => Navigator.pop(dialog),
-                child: const Text('OK')),
-          ],
+      await showPingSheet<void>(
+        context,
+        title: 'Check your email',
+        message: 'If $email has a Ping account, we sent a link to choose a '
+            'new password. Look in your spam folder too.',
+        builder: (sheet) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+          child: BigButton('OK', onTap: () => Navigator.pop(sheet)),
         ),
       );
     } on ChatException catch (e) {
@@ -165,6 +215,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       ],
                       const SizedBox(height: 28),
                       if (_creating) ...[
+                        _photoButton(colors),
                         _input(_name, 'Your name',
                             autofill: const [AutofillHints.name],
                             check: (v) =>

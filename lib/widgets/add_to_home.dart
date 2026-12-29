@@ -5,7 +5,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/install.dart';
 import '../services/install_way.dart';
 import '../services/push.dart';
-import '../services/push_state.dart';
 import '../theme.dart';
 
 /// Opens the browser's install box, or shows the steps where there is none.

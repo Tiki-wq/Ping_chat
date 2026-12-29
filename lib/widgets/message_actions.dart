@@ -26,6 +26,7 @@ Future<void> showMessageActions(
   required VoidCallback onReply,
   required VoidCallback onUnsend,
   VoidCallback? onEdit,
+  VoidCallback? onForward,
   VoidCallback? onReport,
 }) {
   HapticFeedback.mediumImpact();
@@ -55,6 +56,13 @@ Future<void> showMessageActions(
             CupertinoIcons.doc_on_doc,
             'Copy',
             () => Clipboard.setData(ClipboardData(text: message.text)),
+            false
+          ),
+        if (onForward != null)
+          (
+            CupertinoIcons.arrowshape_turn_up_right,
+            'Forward',
+            onForward,
             false
           ),
         if (onEdit != null) (CupertinoIcons.pencil, 'Edit', onEdit, false),

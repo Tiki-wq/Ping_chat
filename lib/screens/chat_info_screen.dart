@@ -1,18 +1,21 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../chat_themes.dart';
 import '../models.dart';
-import '../nicknames.dart';
 import '../people.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
 import '../wallpapers.dart';
-import '../widgets/avatar.dart';
 import '../widgets/emoji_text.dart';
+import '../widgets/avatar.dart';
+import '../widgets/menu.dart';
 import '../widgets/photo_picker.dart';
+import '../widgets/motion.dart';
 import '../widgets/safety.dart';
 import 'new_chat_screen.dart';
+import 'profile_screen.dart';
 import 'search_screen.dart';
 
 const vanishChoices = <(String, Duration?)>[
@@ -64,77 +67,6 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
     }
   }
 
-  Future<void> _nickname(Conversation chat, String userId) async {
-    final given = Nicknames.instance.value[userId];
-    final real = chat.names[userId] ?? '';
-    final name = await showDialog<String>(
-      context: context,
-      builder: (_) => _NameDialog(start: given ?? real, real: real),
-    );
-    if (name == null) return;
-    // Typing their own name again is the same as having no other name.
-    await _try(
-        () => widget.service.setNickname(userId, name == real ? '' : name));
-    if (mounted) setState(() {});
-  }
-
-  bool _savingWall = false;
-
-  Future<void> _pickWallpaper(Conversation chat) async {
-    final photo = await pickWallpaper(context);
-    if (photo == null || !mounted) return;
-    setState(() => _savingWall = true);
-    await _try(() => widget.service.setWallpaper(chat.id, photo));
-    if (mounted) setState(() => _savingWall = false);
-  }
-
-  Widget _wallpaper(AppColors colors, Conversation chat, ChatTheme theme) {
-    final photo = Wallpapers.instance.find(chat.id);
-    return Row(
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(14),
-          child: SizedBox(
-            width: 72,
-            height: 104,
-            child: ColoredBox(
-              color: colors.field,
-              child: ChatWallpaper(
-                theme: theme,
-                photo: photo,
-                child: _savingWall
-                    ? const Center(child: CupertinoActivityIndicator())
-                    : const SizedBox.expand(),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextButton(
-                onPressed: _savingWall ? null : () => _pickWallpaper(chat),
-                child: Text(photo == null ? 'Choose a photo' : 'Change photo',
-                    style: const TextStyle(fontSize: 17)),
-              ),
-              if (photo != null)
-                TextButton(
-                  onPressed: _savingWall
-                      ? null
-                      : () => _try(
-                          () => widget.service.setWallpaper(chat.id, null)),
-                  child: const Text('Remove photo',
-                      style: TextStyle(fontSize: 17, color: AppColors.danger)),
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
   Future<bool> _try(Future<void> Function() work) async {
     try {
       await work();
@@ -157,32 +89,8 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
   }
 
   Future<void> _rename(Conversation chat) async {
-    final name = TextEditingController(text: chat.title);
-    final title = await showCupertinoDialog<String>(
-      context: context,
-      builder: (dialog) => CupertinoAlertDialog(
-        title: const Text('Group name'),
-        content: Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: CupertinoTextField(
-            controller: name,
-            autofocus: true,
-            maxLength: 40,
-            style: TextStyle(color: AppColors.of(dialog).text),
-            onSubmitted: (value) => Navigator.pop(dialog, value),
-          ),
-        ),
-        actions: [
-          CupertinoDialogAction(
-              onPressed: () => Navigator.pop(dialog),
-              child: const Text('Cancel')),
-          CupertinoDialogAction(
-              isDefaultAction: true,
-              onPressed: () => Navigator.pop(dialog, name.text),
-              child: const Text('Save')),
-        ],
-      ),
-    );
+    final title = await askForText(context,
+        title: 'Group name', value: chat.title, maxLength: 40);
     final value = title?.trim() ?? '';
     if (value.isEmpty || value == chat.title) return;
     await _change(chat, () => widget.service.renameGroup(chat, value),
@@ -215,7 +123,10 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
         action: 'Remove');
     if (!sure) return;
     await _change(
-        chat, () => widget.service.removeFromGroup(chat, id), 'removed $name');
+        chat,
+        () => widget.service.removeFromGroup(chat, id),
+        // Everybody reads this, so not the name you gave them.
+        'removed ${chat.names[id] ?? 'somebody'}');
   }
 
   Future<void> _leave(Conversation chat) async {
@@ -241,6 +152,110 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
         'changed the theme to ${theme.name}');
   }
 
+  Future<void> _ownPhoto(Conversation chat) async {
+    final messenger = ScaffoldMessenger.of(context);
+    void say(String text) =>
+        messenger.showSnackBar(SnackBar(content: Text(text)));
+    try {
+      final file = await ImagePicker().pickImage(
+          source: ImageSource.gallery,
+          maxWidth: 1080,
+          maxHeight: 1600,
+          imageQuality: 55);
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (bytes.length > Wallpapers.maxPhotoBytes) {
+        say('That photo is too large. Try a smaller one.');
+        return;
+      }
+      if (!await Wallpapers.instance.choose(chat.id, Wallpaper(photo: bytes))) {
+        say('There is no room to save this photo, so it goes away when you '
+            'close Ping.');
+      }
+    } catch (_) {
+      say('Could not open that photo.');
+    }
+  }
+
+  Widget _backgrounds(AppColors colors, Conversation chat, ChatTheme theme) =>
+      ListenableBuilder(
+        listenable: Wallpapers.instance,
+        builder: (context, _) {
+          final own = Wallpapers.instance.of(chat.id);
+          void choose(Wallpaper? wall) =>
+              Wallpapers.instance.choose(chat.id, wall);
+          return Wrap(
+            spacing: 12,
+            runSpacing: 14,
+            children: [
+              _wall(colors, 'From theme', theme, null, own == null,
+                  () => choose(null)),
+              _wall(
+                  colors,
+                  'Plain',
+                  theme,
+                  const Wallpaper(),
+                  own != null && own.photo == null && own.pattern == null,
+                  () => choose(const Wallpaper())),
+              for (final pattern in WallPattern.values)
+                _wall(
+                    colors,
+                    pattern.label,
+                    theme,
+                    Wallpaper(pattern: pattern),
+                    own?.pattern == pattern,
+                    () => choose(Wallpaper(pattern: pattern))),
+              _wall(
+                  colors,
+                  'My photo',
+                  theme,
+                  own?.photo == null ? const Wallpaper() : own,
+                  own?.photo != null,
+                  () => _ownPhoto(chat),
+                  icon: CupertinoIcons.photo),
+            ],
+          );
+        },
+      );
+
+  Widget _wall(AppColors colors, String label, ChatTheme theme, Wallpaper? wall,
+          bool selected, VoidCallback onTap,
+          {IconData? icon}) =>
+      Pressable(
+        label: '$label background',
+        selected: selected,
+        onTap: onTap,
+        child: Column(
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              width: 74,
+              height: 96,
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                    color: selected ? AppColors.accent : colors.divider,
+                    width: selected ? 3 : 1),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(13),
+                child: ChatWallpaper(
+                  theme: theme,
+                  own: wall,
+                  child: Center(
+                      child: icon == null
+                          ? null
+                          : Icon(icon, color: colors.text, size: 25)),
+                ),
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(label, style: TextStyle(fontSize: 13, color: colors.text)),
+          ],
+        ),
+      );
+
   void _setVanish(Conversation chat, String label, Duration? value) {
     if (chat.vanishAfter == value) return;
     _change(
@@ -260,8 +275,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
         surfaceTintColor: Colors.transparent,
         leading: IconButton(
           tooltip: 'Back',
-          icon: const Icon(CupertinoIcons.back,
-              color: AppColors.accent, size: 30),
+          icon: Icon(CupertinoIcons.back, color: colors.tint, size: 30),
           onPressed: () => Navigator.of(context).pop(),
         ),
       ),
@@ -310,19 +324,11 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
             ),
           ),
         SizedBox(height: chat.isGroup ? 0 : 12),
-        Text(title,
+        EmojiText(title,
             textAlign: TextAlign.center,
             style: TextStyle(
                 fontSize: 24, fontWeight: FontWeight.w700, color: colors.text)),
-        if (other != null) ...[
-          _about(colors, other),
-          Center(
-            child: TextButton(
-              onPressed: () => _nickname(chat, other),
-              child: const Text('Edit name'),
-            ),
-          ),
-        ],
+        if (other != null) _about(colors, other),
         if (chat.isGroup)
           Center(
             child: TextButton(
@@ -332,6 +338,25 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
           ),
         const SizedBox(height: 16),
         _box(colors, [
+          if (other != null)
+            _row(colors, CupertinoIcons.pencil, 'Edit name', () async {
+              await editNickname(
+                  context, widget.service, other, chat.names[other] ?? '');
+              if (mounted) setState(() {});
+            }),
+          if (other != null)
+            _row(
+                colors,
+                CupertinoIcons.person_crop_circle,
+                'View profile',
+                () => openProfile(
+                    context,
+                    widget.service,
+                    People.instance.find(other) ??
+                        AppUser(
+                            id: other,
+                            name: chat.names[other] ?? title,
+                            username: ''))),
           _row(colors, CupertinoIcons.search, 'Search this chat', () {
             Navigator.of(context).push(CupertinoPageRoute<void>(
               builder: (_) =>
@@ -346,6 +371,14 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
               chat.pinnedBy.contains(_myId) ? 'Unpin chat' : 'Pin to the top',
               () => _try(() => widget.service
                   .setPinned(chat.id, !chat.pinnedBy.contains(_myId)))),
+          _row(
+              colors,
+              chat.mutedBy.contains(_myId)
+                  ? CupertinoIcons.bell
+                  : CupertinoIcons.bell_slash,
+              chat.mutedBy.contains(_myId) ? 'Turn sounds on' : 'Mute',
+              () => _try(() => widget.service
+                  .setMuted(chat.id, !chat.mutedBy.contains(_myId)))),
         ]),
         if (chat.isGroup) ...[
           heading('${chat.members.length} people'),
@@ -368,13 +401,10 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
           ],
         ),
         note('Everyone in this chat sees the same theme.'),
-        heading('Wallpaper'),
-        ListenableBuilder(
-          listenable: Wallpapers.instance,
-          builder: (context, _) => _wallpaper(colors, chat, theme),
-        ),
-        note('Only you see your wallpaper. It covers the pattern of the '
-            'theme.'),
+        heading('Background'),
+        _backgrounds(colors, chat, theme),
+        note('Only you see this background. Photos also show on your other '
+            'devices.'),
         heading('Disappearing messages'),
         Container(
           decoration: BoxDecoration(
@@ -395,7 +425,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                             style: TextStyle(fontSize: 17, color: colors.text)),
                       ),
                       if (chat.vanishAfter == value)
-                        const Icon(CupertinoIcons.checkmark,
+                        Icon(CupertinoIcons.checkmark,
                             size: 20,
                             color: AppColors.accent,
                             semanticLabel: 'Selected'),
@@ -480,7 +510,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
           Avatar(name: chat.nameOf(id), size: 38, userId: id),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(isMe ? 'You' : chat.nameOf(id),
+            child: EmojiText(isMe ? 'You' : chat.nameOf(id),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 17, color: colors.text)),
@@ -510,9 +540,6 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
           return Column(
             children: [
               const SizedBox(height: 3),
-              if (Nicknames.instance.value.containsKey(userId))
-                Text(user.name,
-                    style: TextStyle(fontSize: 15, color: colors.secondary)),
               Text('@${user.username}',
                   style: TextStyle(fontSize: 15, color: colors.secondary)),
               if (user.bio.isNotEmpty)
@@ -594,56 +621,5 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
               end: Alignment.bottomCenter,
               colors: shades),
         ),
-      );
-}
-
-class _NameDialog extends StatefulWidget {
-  const _NameDialog({required this.start, required this.real});
-
-  final String start;
-  final String real;
-
-  @override
-  State<_NameDialog> createState() => _NameDialogState();
-}
-
-class _NameDialogState extends State<_NameDialog> {
-  late final _name = TextEditingController(text: widget.start);
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  void _save() => Navigator.of(context).pop(_name.text.trim());
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Edit name'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: _name,
-              autofocus: true,
-              maxLength: 40,
-              textCapitalization: TextCapitalization.words,
-              onSubmitted: (_) => _save(),
-              decoration:
-                  InputDecoration(hintText: widget.real, counterText: ''),
-            ),
-            const SizedBox(height: 12),
-            const Text('Only you see this name. Leave it empty to use '
-                'theirs.'),
-          ],
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel')),
-          TextButton(onPressed: _save, child: const Text('Save')),
-        ],
       );
 }

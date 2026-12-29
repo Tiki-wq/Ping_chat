@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
+import '../widgets/emoji_text.dart';
 import '../widgets/avatar.dart';
 
 /// Pick one person for a chat, or several for a group.
@@ -33,12 +34,13 @@ class NewChatScreen extends StatefulWidget {
 class _NewChatScreenState extends State<NewChatScreen> {
   static const _maxPeople = 50; // You included, as in the rules.
 
-  final _groupName = TextEditingController();
+  final _groupName = EmojiTextController();
   final List<AppUser> _selected = [];
   List<AppUser> _results = [];
   String _query = '';
   Timer? _debounce;
   int _searchId = 0;
+  bool _searching = false;
   bool _busy = false;
   String? _error;
 
@@ -50,7 +52,10 @@ class _NewChatScreenState extends State<NewChatScreen> {
   }
 
   void _queryChanged(String value) {
-    setState(() => _query = value);
+    setState(() {
+      _query = value;
+      _searching = true;
+    });
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 300), _search);
   }
@@ -62,11 +67,15 @@ class _NewChatScreenState extends State<NewChatScreen> {
       if (!mounted || id != _searchId) return;
       setState(() {
         _results = results;
+        _searching = false;
         _error = null;
       });
     } catch (_) {
       if (mounted && id == _searchId) {
-        setState(() => _error = 'Search failed. Check your connection.');
+        setState(() {
+          _searching = false;
+          _error = 'Search failed. Check your connection.';
+        });
       }
     }
   }
@@ -165,7 +174,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: InputChip(
-                        label: Text(user.name),
+                        label: EmojiText(user.name),
                         onDeleted: () => _toggle(user),
                       ),
                     ),
@@ -197,10 +206,19 @@ class _NewChatScreenState extends State<NewChatScreen> {
                       fontWeight: FontWeight.w600, color: colors.secondary)),
             ),
           Expanded(
-            child: ListView.builder(
-              itemCount: people.length,
-              itemBuilder: (_, i) => _person(colors, people[i]),
-            ),
+            child: searching && people.isEmpty && _error == null
+                ? Align(
+                    alignment: const Alignment(0, -0.7),
+                    child: _searching
+                        ? const CupertinoActivityIndicator()
+                        : Text('Nobody found with that username.',
+                            style: TextStyle(
+                                fontSize: 16, color: colors.secondary)),
+                  )
+                : ListView.builder(
+                    itemCount: people.length,
+                    itemBuilder: (_, i) => _person(colors, people[i]),
+                  ),
           ),
         ],
       ),
@@ -221,7 +239,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(user.name,
+                  EmojiText(user.name,
                       style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w500,
@@ -235,7 +253,8 @@ class _NewChatScreenState extends State<NewChatScreen> {
               selected
                   ? CupertinoIcons.checkmark_circle_fill
                   : CupertinoIcons.circle,
-              color: selected ? AppColors.accent : colors.divider,
+              color: selected ? colors.tint : colors.divider,
+              semanticLabel: selected ? 'Selected' : 'Not selected',
             ),
           ],
         ),

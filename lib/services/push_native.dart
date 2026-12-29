@@ -13,11 +13,10 @@ class Push extends ChangeNotifier {
 
   PushState get state => PushState.unavailable;
 
-  Stream<String> get opened => const Stream.empty();
+  /// Set until the chat list has opened it.
+  final ValueNotifier<PushTap?> tapped = ValueNotifier(null);
 
-  String? takeOpened() => null;
-
-  void start(Future<String?> Function() token) {}
+  Future<void> start(Future<String?> Function() token, String userId) async {}
 
   Future<void> stop() async {}
 

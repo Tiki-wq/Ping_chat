@@ -51,7 +51,7 @@ class ChatTile extends StatelessWidget {
               width: 16,
               child: unread == 0
                   ? null
-                  : const Icon(Icons.circle,
+                  : Icon(Icons.circle,
                       size: 11,
                       color: AppColors.accent,
                       semanticLabel: 'Unread'),

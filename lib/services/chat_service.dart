@@ -16,9 +16,6 @@ abstract class ChatService {
   CallService? get calls;
   GroupCallService? get groupCalls;
 
-  /// One-to-one calls from this month and the last one, newest first.
-  Stream<List<CallRecord>> callHistory();
-
   /// The signed-in user, or null.
   AppUser? get me;
   Stream<AppUser?> get authChanges;
@@ -50,9 +47,51 @@ abstract class ChatService {
     Message? message,
   });
 
+  // Friends.
+
+  ValueListenable<Friends> get friends;
+
+  /// Asks somebody to be friends, or accepts if they asked you already.
+  Future<void> addFriend(String userId);
+
+  /// Turns down their request, or takes back yours.
+  Future<void> dropRequest(String userId);
+  Future<void> removeFriend(String userId);
+
+  // Followers. Anyone can follow anyone who did not block them.
+
+  ValueListenable<Follows> get follows;
+  Future<void> follow(String userId);
+  Future<void> unfollow(String userId);
+  Future<void> removeFollower(String userId);
+
+  /// How many people follow somebody, and how many they follow.
+  Future<(int followers, int following)> followCounts(String userId);
+
+  /// Some of the people who follow somebody, or who they follow.
+  Future<List<String>> followList(String userId, {required bool followers});
+
+  /// Shows a few words above your photo for a day. Empty takes them away.
+  Future<void> setNote(String note);
+
+  /// Friends you have in common with somebody, by user id.
+  Future<List<String>> mutualsWith(String userId);
+
+  /// People you may know: friends of friends first, then people from your
+  /// groups and chats, then others on Ping.
+  Future<List<Suggestion>> quickAdd(List<Conversation> mine);
+
+  /// Your latest calls, newest first.
+  Stream<List<PastCall>> pastCalls();
+
   /// Tells others whether you are using Ping right now.
   Future<void> setOnline(bool online);
   Future<void> setHidesSeen(bool hides);
+  Future<void> setHidesFriends(bool hides);
+
+  /// Connects again and checks for anything new. Throws if there is no
+  /// connection.
+  Future<void> refresh();
 
   /// Null if they don't share it with you.
   Stream<Presence?> presence(String userId);
@@ -71,9 +110,11 @@ abstract class ChatService {
     required String name,
     required String bio,
     required Uint8List? photo,
+    int banner = 0,
   });
 
   Future<List<AppUser>> searchUsers(String query);
+  Future<AppUser?> findByUsername(String username);
 
   /// People you have not chatted with yet: those who share a group with you
   /// come first, then others who use the app.
@@ -110,6 +151,9 @@ abstract class ChatService {
 
   /// Pass null to remove your reaction.
   Future<void> react(String conversationId, Message message, String? emoji);
+
+  /// Pass null to take back your vote.
+  Future<void> vote(String conversationId, Message message, int? option);
   Future<void> unsend(
     String conversationId,
     Message message, {
@@ -127,6 +171,8 @@ abstract class ChatService {
   Future<List<Message>> history(String conversationId,
       {Message? before, required int count});
   Future<void> setPinned(String conversationId, bool pinned);
+  Future<void> setMuted(String conversationId, bool muted);
+  Future<void> setArchived(String conversationId, bool archived);
 
   /// The chats you hid, on all your devices.
   ValueListenable<HiddenChats> get hidden;

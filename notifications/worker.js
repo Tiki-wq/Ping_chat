@@ -151,6 +151,7 @@ function describe(m) {
     if (m.game.step === 'ask') return 'Truth or dare?';
     return `${m.game.step === 'dare' ? 'Dare' : 'Truth'}: ${m.text}`;
   }
+  if (m.poll) return `Poll: ${m.poll.question}`;
   if (m.text) return m.text;
   if (m.once) return 'View once photo';
   if (m.sticker) return 'Sticker';
@@ -176,7 +177,7 @@ async function notify(body, me, token, env) {
     };
   } else if (isId(body.chat) && isId(body.message)) {
     const [chat, sent] = await Promise.all([
-      read(`conversations/${body.chat}`, token, env, ['members', 'names', 'isGroup', 'title']),
+      read(`conversations/${body.chat}`, token, env, ['members', 'names', 'isGroup', 'title', 'muted', 'archived']),
       // Not the picture, which can be large.
       read(`conversations/${body.chat}/messages/${body.message}`, token, env,
         ['senderId', 'text', 'sentAt', 'once', 'sticker', 'gif.url', 'voice.ms', 'game',
@@ -187,7 +188,8 @@ async function notify(body, me, token, env) {
     }
     // Of the small grey lines, only a new group call is worth a sound.
     if (sent.notice && !sent.text.startsWith('started a group')) return 0;
-    people = chat.members.filter((id) => id !== me);
+    people = chat.members.filter((id) =>
+      id !== me && !chat.muted?.[id] && !chat.archived?.[id]);
     ttl = 7 * 24 * 3600;
     message = {
       type: 'message', id: body.message, chat: body.chat, from: me,

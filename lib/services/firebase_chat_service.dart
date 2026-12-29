@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:flutter/foundation.dart' show ValueNotifier, setEquals;
 
 import '../hidden_chats.dart';
 import '../models.dart';
@@ -16,6 +16,7 @@ import 'announce.dart';
 import 'call_service.dart';
 import 'chat_service.dart';
 import 'group_call_service.dart';
+import 'live_streams.dart';
 import 'push.dart';
 
 /// Data layout in Firestore:
@@ -29,10 +30,16 @@ import 'push.dart';
 ///   users/{uid}/private/names            your own names for people
 ///   users/{uid}/private/wall_{chat}      your own wallpaper of a chat
 ///   users/{uid}/stories/{id}            stories, with photo and views below
+///   users/{uid}/friends/{uid}           one document for each friend
+///   friendRequests/{from}_{to}          requests nobody answered yet
+///   follows/{from}_{to}                 who follows whom
+///   devices/{token}                      phones that get notifications
 class FirebaseChatService implements ChatService {
   final _auth = FirebaseAuth.instance;
   final _db = FirebaseFirestore.instance;
   final _authChanges = StreamController<AppUser?>.broadcast();
+
+  final _live = LiveStreams();
 
   AppUser? _me;
 
@@ -53,15 +60,10 @@ class FirebaseChatService implements ChatService {
     final user = _me;
     if (user == null) return null;
     if (_calls?.me.id != user.id) {
-      _calls =
-          CallService(user, onPlaced: (id) => announce(_token, {'call': id}));
+      _calls = CallService(user, _live, (id) => announce(_token, {'call': id}));
     }
     return _calls?..me = user;
   }
-
-  @override
-  Stream<List<CallRecord>> callHistory() =>
-      calls?.history() ?? Stream.value(const []);
 
   @override
   GroupCallService? get groupCalls {
@@ -83,10 +85,11 @@ class FirebaseChatService implements ChatService {
 
   void _startPeople() {
     People.instance.start(loadUser, loadGroupPhoto);
-    Wallpapers.instance.start(loadWallpaper);
+    Wallpapers.instance.start(this);
     _blocksSub?.cancel();
     _blocksSub = null;
     blocked.value = const {};
+    _stopFriends();
     _hiddenSub?.cancel();
     _hiddenSub = null;
     hidden.value = HiddenChats.loading;
@@ -95,7 +98,6 @@ class FirebaseChatService implements ChatService {
     Nicknames.instance.value = const {};
     final user = _me;
     if (user == null) return;
-    Push.instance.start(_token);
     _namesSub = _private.doc('names').snapshots().listen((doc) {
       Nicknames.instance.value = {
         for (final e in (doc.data() ?? const {}).entries)
@@ -113,7 +115,9 @@ class FirebaseChatService implements ChatService {
       );
     }, onError: (Object _) => hidden.value = const HiddenChats());
     People.instance.put(user);
-    _blocksSub = _blocks.snapshots().listen((s) {
+    _startFriends();
+    Push.instance.start(_token, user.id).ignore();
+    _blocksSub = _live.follow(_blocks.snapshots).listen((s) {
       blocked.value = {
         for (final doc in s.docs)
           doc.id: doc.data()['name'] as String? ?? 'Someone',
@@ -152,7 +156,6 @@ class FirebaseChatService implements ChatService {
     } else {
       await doc.set({'bytes': Blob(photo)});
     }
-    Wallpapers.instance.put(conversationId, photo);
   }
 
   @override
@@ -188,12 +191,10 @@ class FirebaseChatService implements ChatService {
   Future<void> restoreSession() async {
     final user = await _auth.authStateChanges().first;
     if (user == null) return;
-    try {
-      _me = await loadUser(user.uid);
-      _startPeople();
-    } catch (_) {
-      _me = null; // Falls back to the sign-in screen.
-    }
+    // A failure goes to the splash, which offers to try again. You are still
+    // signed in, so the sign-in page would be wrong.
+    _me = await loadUser(user.uid);
+    _startPeople();
   }
 
   @override
@@ -210,13 +211,28 @@ class FirebaseChatService implements ChatService {
         bio: data['bio'] as String? ?? '',
         photo: (data['photo'] as Blob?)?.bytes,
         hidesSeen: data['hidesSeen'] as bool? ?? false,
+        hidesFriends: data['hidesFriends'] as bool? ?? false,
+        banner: (data['banner'] as num?)?.toInt() ?? 0,
+        note: data['note'] as String? ?? '',
+        noteAt: data['noteAt'] == null ? null : _time(data['noteAt']),
       );
+
+  @override
+  Future<void> setNote(String note) async {
+    await _db.collection('users').doc(_uid).update(note.isEmpty
+        ? {'note': FieldValue.delete(), 'noteAt': FieldValue.delete()}
+        : {'note': note, 'noteAt': FieldValue.serverTimestamp()});
+    _me = _me!.copyWith(note: note, noteAt: DateTime.now());
+    People.instance.put(_me!);
+    _authChanges.add(_me);
+  }
 
   @override
   Future<void> updateProfile({
     required String name,
     required String bio,
     required Uint8List? photo,
+    int banner = 0,
   }) async {
     final me = _me!;
     try {
@@ -224,6 +240,8 @@ class FirebaseChatService implements ChatService {
         'name': name,
         'bio': bio,
         'photo': photo == null ? FieldValue.delete() : Blob(photo),
+        // Only when it changes, so the rest still saves with older rules.
+        if (banner != me.banner) 'banner': banner,
       });
     } on FirebaseException catch (e) {
       throw ChatException(e.code == 'permission-denied'
@@ -231,13 +249,7 @@ class FirebaseChatService implements ChatService {
           : 'Could not save your profile. Check your connection.');
     }
     // Same person, so the screens stay as they are and only redraw.
-    _me = AppUser(
-        id: me.id,
-        name: name,
-        username: me.username,
-        bio: bio,
-        photo: photo,
-        hidesSeen: me.hidesSeen);
+    _me = me.copyWith(name: name, bio: bio, photo: () => photo, banner: banner);
     _calls?.me = _me!;
     People.instance.put(_me!);
     _authChanges.add(_me);
@@ -308,7 +320,7 @@ class FirebaseChatService implements ChatService {
   Future<void> signOut() async {
     await Push.instance.stop();
     try {
-      await setOnline(false);
+      await setOnline(false).timeout(const Duration(seconds: 3));
     } catch (_) {}
     _setMe(null);
     await _auth.signOut();
@@ -333,9 +345,9 @@ class FirebaseChatService implements ChatService {
       final chats =
           await _conversations.where('members', arrayContains: me.id).get();
       for (final doc in chats.docs) {
-        final chat = _conversationFrom(doc.id, doc.data());
+        final chat = _orNull(() => _conversationFrom(doc.id, doc.data()));
         await doc.reference.update({'names.${me.id}': 'Deleted account'});
-        if (chat.isGroup) await leaveGroup(chat);
+        if (chat != null && chat.isGroup) await leaveGroup(chat);
       }
       final stories = await _storiesOf(me.id).get();
       for (final doc in stories.docs) {
@@ -344,6 +356,8 @@ class FirebaseChatService implements ChatService {
       for (final doc in (await _blocks.get()).docs) {
         await doc.reference.delete();
       }
+      await _forgetFriends();
+      await _forgetFollows();
       for (final doc in (await _private.get()).docs) {
         await doc.reference.delete();
       }
@@ -355,6 +369,7 @@ class FirebaseChatService implements ChatService {
       await batch.commit();
       await user.delete();
     } on FirebaseException catch (_) {
+      Push.instance.start(_token, me.id).ignore();
       throw const ChatException(
           'Your account was not fully deleted. Please try again.');
     }
@@ -372,9 +387,24 @@ class FirebaseChatService implements ChatService {
       _db.collection('users').doc(_uid).collection('blocks');
 
   @override
-  Future<void> block(AppUser user) => _blocks
-      .doc(user.id)
-      .set({'name': user.name, 'at': FieldValue.serverTimestamp()});
+  Future<void> block(AppUser user) async {
+    await _blocks
+        .doc(user.id)
+        .set({'name': user.name, 'at': FieldValue.serverTimestamp()});
+    if (follows.value.following.contains(user.id)) await unfollow(user.id);
+    if (follows.value.followers.containsKey(user.id)) {
+      await removeFollower(user.id);
+    }
+    // Friends could see each other's stories, so that ends too.
+    switch (friends.value.stateOf(user.id)) {
+      case FriendState.friends:
+        await removeFriend(user.id);
+      case FriendState.asked || FriendState.askedMe:
+        await dropRequest(user.id);
+      case FriendState.none:
+        break;
+    }
+  }
 
   @override
   Future<void> unblock(String userId) => _blocks.doc(userId).delete();
@@ -418,6 +448,373 @@ class FirebaseChatService implements ChatService {
   }
 
   @override
+  Future<void> setHidesFriends(bool hides) async {
+    await _db.collection('users').doc(_uid).update({'hidesFriends': hides});
+    _me = _me!.copyWith(hidesFriends: hides);
+  }
+
+  // --------------------------------------------------------------- friends
+
+  @override
+  final ValueNotifier<Friends> friends = ValueNotifier(const Friends());
+  final List<StreamSubscription<Object?>> _friendSubs = [];
+
+  /// Who the friends of your friends are, by friend. Kept for a while,
+  /// because reading it takes one request for each friend.
+  Map<String, Set<String>>? _circle;
+  DateTime _circleAt = DateTime.now();
+
+  CollectionReference<Map<String, dynamic>> _friendsOf(String userId) =>
+      _db.collection('users').doc(userId).collection('friends');
+
+  CollectionReference<Map<String, dynamic>> get _requests =>
+      _db.collection('friendRequests');
+
+  void _stopFriends() {
+    for (final sub in _friendSubs) {
+      sub.cancel();
+    }
+    _friendSubs.clear();
+    _circle = null;
+    friends.value = const Friends();
+    follows.value = const Follows();
+  }
+
+  void _startFriends() {
+    final uid = _uid;
+    Set<String>? mine, incoming, sent;
+    var refused = false;
+
+    void changed() {
+      if (_me?.id != uid) return;
+      if (mine != null && !setEquals(mine, friends.value.ids)) _circle = null;
+      friends.value = Friends(
+        ids: mine ?? const {},
+        incoming: incoming ?? const {},
+        sent: sent ?? const {},
+        isReady: mine != null && incoming != null && sent != null,
+        isRefused: refused,
+      );
+    }
+
+    void follow(Query<Map<String, dynamic>> query,
+        void Function(QuerySnapshot<Map<String, dynamic>>) use) {
+      _friendSubs.add(_live
+          .follow(query.snapshots, retry: (e) => !_isRefused(e))
+          .listen((s) {
+        use(s);
+        changed();
+      }, onError: (Object e) {
+        if (_isRefused(e)) refused = true;
+        changed();
+      }));
+    }
+
+    _startFollows();
+    follow(_friendsOf(uid), (s) => mine = {for (final d in s.docs) d.id});
+    follow(_requests.where('to', isEqualTo: uid), (s) {
+      final docs = s.docs.toList()
+        ..sort(
+            (a, b) => _time(b.data()['at']).compareTo(_time(a.data()['at'])));
+      incoming = {for (final d in docs) d.data()['from'] as String};
+    });
+    follow(_requests.where('from', isEqualTo: uid),
+        (s) => sent = {for (final d in s.docs) d.data()['to'] as String});
+  }
+
+  // ------------------------------------------------------------- followers
+
+  @override
+  final ValueNotifier<Follows> follows = ValueNotifier(const Follows());
+
+  CollectionReference<Map<String, dynamic>> get _follows =>
+      _db.collection('follows');
+
+  void _startFollows() {
+    final uid = _uid;
+    void listen(
+        String mySide, Follows Function(List<Map<String, dynamic>>) use) {
+      final query = _follows.where(mySide, isEqualTo: uid);
+      _friendSubs.add(_live
+          .follow(query.snapshots, retry: (e) => !_isRefused(e))
+          .listen((s) {
+        if (_me?.id == uid) {
+          follows.value = use([for (final d in s.docs) d.data()]);
+        }
+      }, onError: (Object e) {
+        if (_isRefused(e)) follows.value = const Follows(isRefused: true);
+      }));
+    }
+
+    listen(
+        'from',
+        (all) => Follows(
+            following: {for (final d in all) d['to'] as String},
+            followers: follows.value.followers));
+    listen('to', (all) {
+      all.sort((a, b) => _time(b['at']).compareTo(_time(a['at'])));
+      return Follows(following: follows.value.following, followers: {
+        for (final d in all) d['from'] as String: _time(d['at'])
+      });
+    });
+  }
+
+  @override
+  Future<void> follow(String userId) => _follows.doc('${_uid}_$userId').set({
+        'from': _uid,
+        'to': userId,
+        'at': FieldValue.serverTimestamp(),
+      });
+
+  @override
+  Future<void> unfollow(String userId) =>
+      _follows.doc('${_uid}_$userId').delete();
+
+  @override
+  Future<void> removeFollower(String userId) =>
+      _follows.doc('${userId}_$_uid').delete();
+
+  @override
+  Future<(int, int)> followCounts(String userId) async {
+    final counts = await Future.wait([
+      for (final side in ['to', 'from'])
+        _follows.where(side, isEqualTo: userId).count().get(),
+    ]);
+    return (counts[0].count ?? 0, counts[1].count ?? 0);
+  }
+
+  @override
+  Future<List<String>> followList(String userId,
+      {required bool followers}) async {
+    final found = await _follows
+        .where(followers ? 'to' : 'from', isEqualTo: userId)
+        .limit(200)
+        .get();
+    return [
+      for (final d in found.docs) d.data()[followers ? 'from' : 'to'] as String,
+    ];
+  }
+
+  /// Before deleting the account.
+  Future<void> _forgetFollows() async {
+    final now = follows.value;
+    if (now.isRefused) return; // Older rules, so there is nothing saved.
+    for (final id in now.following) {
+      await unfollow(id);
+    }
+    for (final id in now.followers.keys) {
+      await removeFollower(id);
+    }
+  }
+
+  bool _isRefused(Object e) =>
+      e is FirebaseException && e.code == 'permission-denied';
+
+  @override
+  Future<void> addFriend(String userId) {
+    if (friends.value.incoming.contains(userId)) {
+      // Both people get the other one in their list, or neither does.
+      final batch = _db.batch();
+      final at = {'at': FieldValue.serverTimestamp()};
+      batch.set(_friendsOf(_uid).doc(userId), at);
+      batch.set(_friendsOf(userId).doc(_uid), at);
+      batch.delete(_requests.doc('${userId}_$_uid'));
+      // You may both have asked at the same moment.
+      if (friends.value.sent.contains(userId)) {
+        batch.delete(_requests.doc('${_uid}_$userId'));
+      }
+      return batch.commit();
+    }
+    return _requests.doc('${_uid}_$userId').set({
+      'from': _uid,
+      'to': userId,
+      'at': FieldValue.serverTimestamp(),
+    });
+  }
+
+  @override
+  Future<void> dropRequest(String userId) async {
+    if (friends.value.incoming.contains(userId)) {
+      await _requests.doc('${userId}_$_uid').delete();
+    }
+    if (friends.value.sent.contains(userId)) {
+      await _requests.doc('${_uid}_$userId').delete();
+    }
+  }
+
+  @override
+  Future<void> removeFriend(String userId) {
+    final batch = _db.batch();
+    batch.delete(_friendsOf(_uid).doc(userId));
+    batch.delete(_friendsOf(userId).doc(_uid));
+    // A request left over would make you friends again.
+    final now = friends.value;
+    if (now.incoming.contains(userId)) {
+      batch.delete(_requests.doc('${userId}_$_uid'));
+    }
+    if (now.sent.contains(userId)) {
+      batch.delete(_requests.doc('${_uid}_$userId'));
+    }
+    return batch.commit();
+  }
+
+  /// Before deleting the account.
+  Future<void> _forgetFriends() async {
+    final now = friends.value;
+    if (now.isRefused) return; // Older rules, so there is nothing saved.
+    for (final id in now.ids) {
+      await removeFriend(id);
+    }
+    for (final id in {...now.incoming, ...now.sent}) {
+      await dropRequest(id);
+    }
+  }
+
+  static const _maxCircle = 40;
+
+  Future<Map<String, Set<String>>> _loadCircle() async {
+    final known = _circle;
+    if (known != null &&
+        DateTime.now().difference(_circleAt) < const Duration(minutes: 10)) {
+      return known;
+    }
+    // A limit, because every friend of a friend counts as one read.
+    final some = (friends.value.ids.toList()..shuffle()).take(_maxCircle);
+    final lists = await Future.wait([
+      for (final id in some)
+        _friendsOf(id)
+            .limit(100)
+            .get()
+            .then((s) => {for (final d in s.docs) d.id})
+            // Somebody who keeps their list private.
+            .catchError((Object _) => <String>{}),
+    ]);
+    _circleAt = DateTime.now();
+    return _circle = {for (final (i, id) in some.indexed) id: lists[i]};
+  }
+
+  @override
+  Future<List<String>> mutualsWith(String userId) async {
+    final mine = friends.value.ids.where((id) => id != userId).toList();
+    if (mine.length <= _maxCircle) {
+      return [
+        for (final entry in (await _loadCircle()).entries)
+          if (entry.key != userId && entry.value.contains(userId)) entry.key,
+      ];
+    }
+    // With many friends, only asks each of them about this one person.
+    final known = await Future.wait([
+      for (final id in mine.take(300))
+        _friendsOf(id)
+            .doc(userId)
+            .get()
+            .then((doc) => doc.exists)
+            // Somebody who keeps their list private.
+            .catchError((Object _) => false),
+    ]);
+    return [
+      for (final (i, knows) in known.indexed)
+        if (knows) mine[i],
+    ];
+  }
+
+  @override
+  Future<List<Suggestion>> quickAdd(List<Conversation> mine) async {
+    const wanted = 20;
+    bool canAdd(String id) =>
+        id != _uid &&
+        !blocked.value.containsKey(id) &&
+        friends.value.stateOf(id) == FriendState.none;
+
+    final mutuals = <String, List<String>>{};
+    for (final entry in (await _loadCircle()).entries) {
+      for (final id in entry.value.where(canAdd)) {
+        (mutuals[id] ??= []).add(entry.key);
+      }
+    }
+    final chatted = <String>{}, grouped = <String>{};
+    for (final chat in mine) {
+      (chat.isGroup ? grouped : chatted)
+          .addAll(chat.othersThan(_uid).where(canAdd));
+    }
+    int score(String id) =>
+        (mutuals[id]?.length ?? 0) * 3 +
+        (chatted.contains(id) ? 4 : 0) +
+        (grouped.contains(id) ? 2 : 0);
+    final best = {...mutuals.keys, ...chatted, ...grouped}.toList()
+      ..sort((a, b) => score(b).compareTo(score(a)));
+
+    final users = await Future.wait(best.take(wanted).map(loadUser));
+    final found = [
+      for (final user in users)
+        if (user != null)
+          Suggestion(
+            user,
+            chatted.contains(user.id)
+                ? 'You have chatted'
+                : grouped.contains(user.id)
+                    ? 'In a group with you'
+                    : 'On Ping',
+            mutuals: mutuals[user.id] ?? const [],
+          ),
+    ];
+    if (found.length < 10) {
+      final known = {for (final s in found) s.user.id};
+      found.addAll(await _somePeople(
+          10 - found.length, (id) => canAdd(id) && !known.contains(id)));
+    }
+    for (final s in found) {
+      People.instance.put(s.user);
+    }
+    return found;
+  }
+
+  @override
+  Stream<List<PastCall>> pastCalls() {
+    final uid = _uid;
+    final found = <String, List<PastCall>>{};
+    final subs = <StreamSubscription<Object?>>[];
+    late final StreamController<List<PastCall>> out;
+
+    void follow(String mySide, String otherSide) {
+      final latest = _db
+          .collection('calls')
+          .where(mySide, isEqualTo: uid)
+          .orderBy('createdAt', descending: true)
+          .limit(40);
+      subs.add(_live
+          .follow(latest.snapshots, retry: (e) => !_isRefused(e))
+          .listen((s) {
+        found[mySide] = [
+          for (final doc in s.docs)
+            _orNull(() => PastCall(
+                  id: doc.id,
+                  otherId: doc.data()[otherSide] as String? ?? '',
+                  wasMine: mySide == 'callerId',
+                  video: doc.data()['video'] as bool? ?? false,
+                  status: doc.data()['status'] as String? ?? 'ended',
+                  at: _time(doc.data()['createdAt']),
+                  name: mySide == 'callerId'
+                      ? ''
+                      : doc.data()['callerName'] as String? ?? '',
+                )),
+        ].nonNulls.toList();
+        out.add([for (final list in found.values) ...list]
+          ..sort((a, b) => b.at.compareTo(a.at)));
+      }, onError: out.addError));
+    }
+
+    out = StreamController<List<PastCall>>(
+      onListen: () {
+        follow('callerId', 'calleeId');
+        follow('calleeId', 'callerId');
+      },
+      onCancel: () => Future.wait([for (final sub in subs) sub.cancel()]),
+    );
+    return out.stream;
+  }
+
+  @override
   Stream<Presence?> presence(String userId) =>
       _db.collection('presence').doc(userId).snapshots().map((doc) {
         final d = doc.data();
@@ -458,6 +855,16 @@ class FirebaseChatService implements ChatService {
           e.key as String: _time(e.value),
       };
 
+  /// Null for something another app saved in a broken form, so that one bad
+  /// chat or message can't hide all the others.
+  T? _orNull<T>(T Function() read) {
+    try {
+      return read();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Conversation _conversationFrom(String id, Map<String, dynamic> d) {
     return Conversation(
       id: id,
@@ -483,13 +890,37 @@ class FirebaseChatService implements ChatService {
       admin: d['admin'] as String?,
       photoAt: (d['photoAt'] as num?)?.toInt(),
       pinnedBy: {...(d['pinned'] as Map? ?? const {}).keys.cast<String>()},
+      mutedBy: {...(d['muted'] as Map? ?? const {}).keys.cast<String>()},
+      archivedBy: {...(d['archived'] as Map? ?? const {}).keys.cast<String>()},
+      streak: _orNull<Streak?>(() => _streakFrom(d['streak'])),
     );
   }
 
+  Streak? _streakFrom(Object? value) => value is! Map
+      ? null
+      : Streak(
+          count: (value['count'] as num?)?.toInt() ?? 0,
+          day: (value['day'] as num?)?.toInt() ?? 0,
+          days: _numbers(value['days']),
+        );
+
+  Map<String, int> _numbers(Object? value) => {
+        for (final e in (value as Map? ?? const {}).entries)
+          e.key as String: (e.value as num).toInt(),
+      };
+
+  Poll? _pollFrom(Object? value) => value is! Map
+      ? null
+      : Poll(
+          question: value['question'] as String,
+          options: List<String>.from(value['options'] as List));
+
   GroupCallInfo? _callFrom(Object? value) {
     if (value is! Map) return null;
+    final id = value['id'];
+    if (id is! String || id.isEmpty) return null;
     return GroupCallInfo(
-      id: value['id'] as String? ?? '',
+      id: id,
       startedBy: value['by'] as String? ?? '',
       video: value['video'] as bool? ?? false,
       startedAt: _time(value['startedAt']),
@@ -541,6 +972,8 @@ class FirebaseChatService implements ChatService {
       sticker: d['sticker'] as String?,
       gif: _gifFrom(d['gif']),
       voice: _voiceFrom(d['voice']),
+      poll: _orNull<Poll?>(() => _pollFrom(d['poll'])),
+      votes: _orNull(() => _numbers(d['votes'])) ?? const {},
       replyText: d['replyText'] as String?,
       replySenderId: d['replySenderId'] as String?,
       reactions: Map<String, String>.from(d['reactions'] as Map? ?? const {}),
@@ -553,28 +986,66 @@ class FirebaseChatService implements ChatService {
   }
 
   @override
-  Stream<List<Conversation>> conversations() => _conversations
-      .where('members', arrayContains: _uid)
-      .snapshots()
-      .map((s) => s.docs.map((d) => _conversationFrom(d.id, d.data())).toList()
-        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)));
+  Stream<List<Conversation>> conversations() {
+    final mine = _conversations.where('members', arrayContains: _uid);
+    return _live.follow(mine.snapshots).map((s) => [
+          for (final d in s.docs)
+            _orNull(() => _conversationFrom(d.id, d.data())),
+        ].nonNulls.toList()
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)));
+  }
+
+  Future<void>? _refreshing;
+
+  @override
+  Future<void> refresh() =>
+      _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
+
+  Future<void> _refresh() async {
+    // A phone that slept can keep a dead connection open for minutes. Turning
+    // the network off and on makes Firestore connect again and catch up. Not
+    // during a call, which is set up over the same connection.
+    if (!(_calls?.busy ?? false)) {
+      try {
+        await _db.disableNetwork();
+      } finally {
+        await _db.enableNetwork();
+      }
+    }
+    _live.restartStopped();
+    if (friends.value.isRefused || follows.value.isRefused) {
+      _stopFriends();
+      _startFriends();
+    }
+    // Asks the server itself, so this only succeeds if we are really online.
+    await _conversations
+        .where('members', arrayContains: _uid)
+        .limit(1)
+        .get(const GetOptions(source: Source.server))
+        .timeout(const Duration(seconds: 12));
+  }
 
   @override
   Stream<Conversation?> conversation(String id) =>
-      _conversations.doc(id).snapshots().map((doc) {
+      _live.follow(_conversations.doc(id).snapshots).map((doc) {
         final data = doc.data();
         return data == null ? null : _conversationFrom(doc.id, data);
       });
 
   @override
-  Stream<List<Message>> messages(String conversationId, {required int limit}) =>
-      _conversations
-          .doc(conversationId)
-          .collection('messages')
-          .orderBy('sentAt', descending: true)
-          .limit(limit)
-          .snapshots(includeMetadataChanges: true)
-          .map((s) => s.docs.map(_messageFrom).toList());
+  Stream<List<Message>> messages(String conversationId, {required int limit}) {
+    final newest = _conversations
+        .doc(conversationId)
+        .collection('messages')
+        .orderBy('sentAt', descending: true)
+        .limit(limit);
+    return _live
+        .follow(() => newest.snapshots(includeMetadataChanges: true))
+        .map((s) => s.docs
+            .map((d) => _orNull(() => _messageFrom(d)))
+            .nonNulls
+            .toList());
+  }
 
   @override
   Future<List<AppUser>> searchUsers(String query) async {
@@ -592,6 +1063,19 @@ class FirebaseChatService implements ChatService {
         .toList()
       ..forEach(People.instance.put)
       ..removeWhere((u) => blocked.value.containsKey(u.id));
+  }
+
+  @override
+  Future<AppUser?> findByUsername(String username) async {
+    final q = username.trim().toLowerCase().replaceFirst('@', '');
+    if (!RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(q)) return null;
+    final result = await _db
+        .collection('users')
+        .where('username', isEqualTo: q)
+        .limit(1)
+        .get();
+    final doc = result.docs.firstOrNull;
+    return doc == null ? null : _userFrom(doc.id, doc.data());
   }
 
   @override
@@ -616,11 +1100,26 @@ class FirebaseChatService implements ChatService {
               Suggestion(_userFrom(doc.id, doc.data()!), 'In a group with you'),
     };
 
-    // Then other people. Starting from a random id gives everyone a fair
-    // chance of being suggested, without reading the whole user list.
+    if (found.length < wanted) {
+      for (final s in await _somePeople(
+          wanted - found.length, (id) => isNew(id) && !found.containsKey(id))) {
+        found[s.user.id] = s;
+      }
+    }
+    for (final s in found.values) {
+      People.instance.put(s.user);
+    }
+    return found.values.toList();
+  }
+
+  /// Other people on Ping. Starting from a random id gives everyone a fair
+  /// chance of being suggested, without reading the whole user list.
+  Future<List<Suggestion>> _somePeople(
+      int wanted, bool Function(String id) fits) async {
+    final found = <String, Suggestion>{};
     void addAll(QuerySnapshot<Map<String, dynamic>> result) {
       for (final doc in result.docs) {
-        if (found.length < wanted && isNew(doc.id)) {
+        if (found.length < wanted && fits(doc.id)) {
           found.putIfAbsent(doc.id,
               () => Suggestion(_userFrom(doc.id, doc.data()), 'On Ping'));
         }
@@ -633,13 +1132,8 @@ class FirebaseChatService implements ChatService {
     final start =
         List.generate(4, (_) => letters[random.nextInt(letters.length)]).join();
     final byId = _db.collection('users').orderBy(FieldPath.documentId);
-    if (found.length < wanted) {
-      addAll(await byId.startAt([start]).limit(24).get());
-    }
+    addAll(await byId.startAt([start]).limit(24).get());
     if (found.length < wanted) addAll(await byId.limit(24).get());
-    for (final s in found.values) {
-      People.instance.put(s.user);
-    }
     return found.values.toList();
   }
 
@@ -712,6 +1206,12 @@ class FirebaseChatService implements ChatService {
           'bars': voice.note.bars,
           'parts': pieces.length,
         },
+      if (draft.poll != null)
+        'poll': {
+          'question': draft.poll!.question,
+          'options': draft.poll!.options,
+        },
+      if (draft.poll != null) 'votes': <String, int>{},
       if (replyTo != null) 'replyText': _short(replyTo.preview),
       if (replyTo != null) 'replySenderId': replyTo.senderId,
       if (vanish != null)
@@ -739,6 +1239,24 @@ class FirebaseChatService implements ChatService {
     });
     await batch.commit();
     announce(_token, {'chat': conversation.id, 'message': message.id}).ignore();
+    if (!conversation.isGroup && !draft.isNotice && _me != null) {
+      _keepStreak(conversation);
+    }
+  }
+
+  /// Saved apart from the message, which must arrive either way.
+  void _keepStreak(Conversation chat) {
+    final other = chat.othersThan(_uid).first;
+    final before = chat.streak ?? const Streak();
+    final next = before.after(_uid, other, Streak.today);
+    if (next == null) return;
+    _conversations.doc(chat.id).update({
+      'streak.days.$_uid': next.days[_uid],
+      if (next.day != before.day) ...{
+        'streak.count': next.count,
+        'streak.day': next.day,
+      },
+    }).ignore();
   }
 
   @override
@@ -777,15 +1295,22 @@ class FirebaseChatService implements ChatService {
     final gone = messages.where((m) => _clearing.add(m.id)).toList();
     if (gone.isEmpty) return;
     final all = _conversations.doc(conversationId).collection('messages');
-    final batch = _db.batch();
-    for (final m in gone) {
-      _deleteMedia(batch, all.doc(m.id), m);
-      batch.delete(all.doc(m.id));
-    }
-    try {
-      await batch.commit();
-    } catch (_) {
-      // The other person's phone may have deleted them first.
+    // A few at a time, because the rules look things up for each one.
+    for (var i = 0; i < gone.length; i += 8) {
+      final some = gone.skip(i).take(8).toList();
+      final batch = _db.batch();
+      for (final m in some) {
+        _deleteMedia(batch, all.doc(m.id), m);
+        batch.delete(all.doc(m.id));
+      }
+      try {
+        await batch.commit();
+      } catch (_) {
+        // The other person's phone may have deleted them first. If not, they
+        // can be tried again in a while.
+        Timer(const Duration(minutes: 1),
+            () => _clearing.removeAll(some.map((m) => m.id)));
+      }
     }
   }
 
@@ -841,6 +1366,14 @@ class FirebaseChatService implements ChatService {
   }
 
   @override
+  Future<void> vote(String conversationId, Message message, int? option) =>
+      _conversations
+          .doc(conversationId)
+          .collection('messages')
+          .doc(message.id)
+          .update({'votes.$_uid': option ?? FieldValue.delete()});
+
+  @override
   Future<void> unsend(String conversationId, Message message,
       {required bool isLatest}) {
     final ref = _conversations.doc(conversationId);
@@ -856,6 +1389,8 @@ class FirebaseChatService implements ChatService {
       'sticker': FieldValue.delete(),
       'gif': FieldValue.delete(),
       'voice': FieldValue.delete(),
+      'poll': FieldValue.delete(),
+      'votes': FieldValue.delete(),
       'replyText': FieldValue.delete(),
       'replySenderId': FieldValue.delete(),
       'reactions': <String, String>{},
@@ -889,13 +1424,26 @@ class FirebaseChatService implements ChatService {
     if (before != null) {
       query = query.startAfterDocument(await messages.doc(before.id).get());
     }
-    return (await query.get()).docs.map(_messageFrom).toList();
+    final found = (await query.get()).docs;
+    return found.map((d) => _orNull(() => _messageFrom(d))).nonNulls.toList();
   }
 
   @override
   Future<void> setPinned(String conversationId, bool pinned) =>
       _conversations.doc(conversationId).update({
         'pinned.$_uid': pinned ? true : FieldValue.delete(),
+      });
+
+  @override
+  Future<void> setMuted(String conversationId, bool muted) =>
+      _conversations.doc(conversationId).update({
+        'muted.$_uid': muted ? true : FieldValue.delete(),
+      });
+
+  @override
+  Future<void> setArchived(String conversationId, bool archived) =>
+      _conversations.doc(conversationId).update({
+        'archived.$_uid': archived ? true : FieldValue.delete(),
       });
 
   // ----------------------------------------------------------------- groups
@@ -997,9 +1545,12 @@ class FirebaseChatService implements ChatService {
       onListen: () {
         final now = Timestamp.now();
         for (final id in {_uid, ...people}) {
-          subs.add(_storiesOf(id)
-              .where('expiresAt', isGreaterThan: now)
-              .snapshots()
+          final current = _storiesOf(id).where('expiresAt', isGreaterThan: now);
+          subs.add(_live
+              .follow(current.snapshots,
+                  // Not shared with me: trying again would not help.
+                  retry: (e) =>
+                      e is! FirebaseException || e.code != 'permission-denied')
               .listen((s) {
             found[id] = [
               for (final d in s.docs) _storyFrom(id, d.id, d.data())

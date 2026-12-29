@@ -1,126 +1,160 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
-import '../emoji_picture.dart';
+import '../emoji_image.dart';
 
-final _emoji = RegExp(
-    r'\p{Emoji_Presentation}|\p{Regional_Indicator}|\ufe0f|\u20e3',
-    unicode: true);
+final _emoji = RegExp(r'\p{Emoji_Presentation}|\ufe0f|^\u2764$', unicode: true);
 
-/// Text whose emojis look like the ones of the phone, on the website too.
+/// Splits text so that emojis can be drawn in Apple's style in browsers on
+/// Apple devices. Everywhere else the text is left as it is.
+List<InlineSpan> emojiSpans(String text, double fontSize,
+    {bool keepLength = false}) {
+  if (!drawsAppleEmoji || !_emoji.hasMatch(text)) return [TextSpan(text: text)];
+  final spans = <InlineSpan>[];
+  final plain = StringBuffer();
+  void flush() {
+    if (plain.isEmpty) return;
+    spans.add(TextSpan(text: plain.toString()));
+    plain.clear();
+  }
+
+  for (final character in text.characters) {
+    if (!_emoji.hasMatch(character)) {
+      plain.write(character);
+      continue;
+    }
+    // A picture counts as one letter, but most emojis count as more. In a
+    // text box, invisible letters make up the difference so the cursor stays
+    // in the right place.
+    if (keepLength) plain.write('\u200b' * (character.length - 1));
+    flush();
+    spans.add(WidgetSpan(
+      alignment: PlaceholderAlignment.middle,
+      style: TextStyle(fontSize: fontSize),
+      child: _EmojiPicture(character, fontSize, key: ValueKey(character)),
+    ));
+  }
+  flush();
+  return spans;
+}
+
+/// Works like [Text], with Apple's emojis where possible.
 class EmojiText extends StatelessWidget {
-  const EmojiText(
-    this.text, {
-    super.key,
-    this.style,
-    this.textAlign,
-    this.maxLines,
-    this.overflow,
-    this.after,
-  });
+  const EmojiText(this.text,
+      {super.key,
+      this.style,
+      this.textAlign,
+      this.maxLines,
+      this.overflow,
+      this.textScaler});
 
   final String text;
   final TextStyle? style;
   final TextAlign? textAlign;
   final int? maxLines;
   final TextOverflow? overflow;
-
-  /// Follows the text on the same line.
-  final InlineSpan? after;
+  final TextScaler? textScaler;
 
   @override
   Widget build(BuildContext context) {
-    final size = (style ?? DefaultTextStyle.of(context).style).fontSize ?? 14.0;
+    final size =
+        style?.fontSize ?? DefaultTextStyle.of(context).style.fontSize ?? 14;
     return Text.rich(
-      TextSpan(children: [
-        if (drawsOwnEmojis && _emoji.hasMatch(text))
-          ..._split(size)
-        else
-          TextSpan(text: text),
-        if (after != null) after!,
-      ]),
+      TextSpan(children: emojiSpans(text, size)),
       style: style,
       textAlign: textAlign,
       maxLines: maxLines,
       overflow: overflow,
+      textScaler: textScaler,
     );
   }
+}
 
-  List<InlineSpan> _split(double size) {
-    final spans = <InlineSpan>[];
-    final plain = StringBuffer();
-    void flush() {
-      if (plain.isEmpty) return;
-      spans.add(TextSpan(text: plain.toString()));
-      plain.clear();
-    }
+/// Shows Apple's emojis while you type.
+class EmojiTextController extends TextEditingController {
+  EmojiTextController({super.text});
 
-    for (final letter in text.characters) {
-      if (_emoji.hasMatch(letter)) {
-        flush();
-        spans.add(WidgetSpan(
-          alignment: PlaceholderAlignment.middle,
-          child: _Emoji(letter, size, key: ValueKey('$size $letter')),
-        ));
-      } else {
-        plain.write(letter);
-      }
+  @override
+  TextSpan buildTextSpan(
+      {required BuildContext context,
+      TextStyle? style,
+      required bool withComposing}) {
+    if (!drawsAppleEmoji || !_emoji.hasMatch(text)) {
+      return super.buildTextSpan(
+          context: context, style: style, withComposing: withComposing);
     }
-    flush();
-    return spans;
+    final size = style?.fontSize ?? 14;
+    List<InlineSpan> spans(String part) =>
+        emojiSpans(part, size, keepLength: true);
+    final range = value.composing;
+    if (!withComposing || !value.isComposingRangeValid || range.isCollapsed) {
+      return TextSpan(style: style, children: spans(text));
+    }
+    return TextSpan(style: style, children: [
+      ...spans(range.textBefore(text)),
+      TextSpan(
+          style: const TextStyle(decoration: TextDecoration.underline),
+          children: spans(range.textInside(text))),
+      ...spans(range.textAfter(text)),
+    ]);
   }
 }
 
-class _Emoji extends StatefulWidget {
-  const _Emoji(this.emoji, this.size, {super.key});
+class _EmojiPicture extends StatefulWidget {
+  const _EmojiPicture(this.emoji, this.fontSize, {super.key});
 
   final String emoji;
-  final double size;
+  final double fontSize;
 
   @override
-  State<_Emoji> createState() => _EmojiState();
+  State<_EmojiPicture> createState() => _EmojiPictureState();
 }
 
-class _EmojiState extends State<_Emoji> {
-  EmojiPicture? _picture;
-  bool _failed = false;
-  int _pixels = 0;
+class _EmojiPictureState extends State<_EmojiPicture> {
+  // Each emoji is drawn once, then reused. Null means it could not be drawn.
+  static final _ready = <String, ui.Image?>{};
+  static final _loading = <String, Future<void>>{};
+
+  static Future<void> _load(String emoji) async {
+    ui.Image? image;
+    try {
+      final bytes = drawEmoji(emoji);
+      if (bytes != null) {
+        final codec = await ui.instantiateImageCodec(bytes);
+        image = (await codec.getNextFrame()).image;
+        codec.dispose();
+      }
+    } catch (_) {
+      // Falls back to the normal emoji below.
+    }
+    _ready[emoji] = image;
+    _loading.remove(emoji);
+  }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final pixels = (MediaQuery.textScalerOf(context).scale(widget.size) *
-            MediaQuery.devicePixelRatioOf(context))
-        .round()
-        .clamp(8, 400);
-    if (pixels == _pixels) return;
-    _pixels = pixels;
-    emojiPicture(widget.emoji, pixels).then((picture) {
-      if (!mounted || pixels != _pixels) return;
-      setState(() {
-        _picture = picture;
-        _failed = picture == null;
-      });
+  void initState() {
+    super.initState();
+    if (_ready.containsKey(widget.emoji)) return;
+    (_loading[widget.emoji] ??= _load(widget.emoji)).then((_) {
+      if (mounted) setState(() {});
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_failed) {
-      return Text(widget.emoji,
-          textScaler: TextScaler.noScaling,
-          style: TextStyle(fontSize: widget.size));
+    final emoji = widget.emoji;
+    if (_ready.containsKey(emoji) && _ready[emoji] == null) {
+      return Text(emoji, style: TextStyle(fontSize: widget.fontSize));
     }
     return Semantics(
-      label: widget.emoji,
-      child: SizedBox(
-        width: widget.size * (_picture?.widthPerSize ?? 1.2),
-        height: widget.size * 1.25,
-        child: _picture == null
-            ? null
-            : RawImage(
-                image: _picture!.image,
-                fit: BoxFit.fill,
-                filterQuality: FilterQuality.medium),
+      label: emoji,
+      child: SizedBox.square(
+        dimension: widget.fontSize * 1.2,
+        child: RawImage(
+            image: _ready[emoji],
+            fit: BoxFit.contain,
+            filterQuality: FilterQuality.medium),
       ),
     );
   }

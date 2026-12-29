@@ -6,11 +6,15 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../models.dart';
+import '../ongoing_call.dart';
 import '../services/mic_error.dart';
 import '../services/voice_recorder.dart';
 import '../theme.dart';
 import '../truth_or_dare.dart';
+import 'emoji_text.dart';
 import '../voice_player.dart';
+import 'menu.dart';
+import 'poll.dart';
 import 'sticker_sheet.dart';
 import 'voice_bubble.dart';
 
@@ -30,6 +34,8 @@ class Composer extends StatefulWidget {
     this.onCancelReply,
     this.editing,
     this.onCancelEdit,
+    this.draft = '',
+    this.onDraft,
   });
 
   final ValueChanged<Draft> onSend;
@@ -43,6 +49,10 @@ class Composer extends StatefulWidget {
   final Message? editing;
   final VoidCallback? onCancelEdit;
 
+  /// What was typed here before, and where to keep it when this closes.
+  final String draft;
+  final ValueChanged<String>? onDraft;
+
   @override
   State<Composer> createState() => _ComposerState();
 }
@@ -51,9 +61,15 @@ class _ComposerState extends State<Composer> {
   // Firestore documents can't be larger than 1 MB, so photos stay below that.
   static const _maxImageBytes = 800 * 1024;
 
-  final _text = TextEditingController();
+  final _text = EmojiTextController();
   Uint8List? _image;
+
+  /// The photo can be opened one time only.
   bool _once = false;
+
+  /// Put aside while you change an older message.
+  String _keptText = '';
+  Uint8List? _keptImage;
   Timer? _idle;
   DateTime? _typingSentAt;
 
@@ -66,7 +82,14 @@ class _ComposerState extends State<Composer> {
   bool get _canSend => _text.text.trim().isNotEmpty || _image != null;
 
   @override
+  void initState() {
+    super.initState();
+    _text.text = widget.draft;
+  }
+
+  @override
   void dispose() {
+    widget.onDraft?.call(widget.editing == null ? _text.text : _keptText);
     _stopTyping();
     _recorder?.dispose();
     _text.dispose();
@@ -78,8 +101,12 @@ class _ComposerState extends State<Composer> {
     super.didUpdateWidget(old);
     final editing = widget.editing;
     if (editing?.id == old.editing?.id) return;
-    _image = null;
-    final text = editing?.text ?? '';
+    if (old.editing == null) {
+      _keptText = _text.text;
+      _keptImage = _image;
+    }
+    _image = editing == null ? _keptImage : null;
+    final text = editing?.text ?? _keptText;
     _text.value = TextEditingValue(
         text: text, selection: TextSelection.collapsed(offset: text.length));
   }
@@ -127,36 +154,27 @@ class _ComposerState extends State<Composer> {
     }
   }
 
-  Future<void> _add() async {
-    final choice = await showCupertinoModalPopup<Object>(
-      context: context,
-      builder: (sheet) => CupertinoActionSheet(
-        actions: [
-          CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(sheet, ImageSource.camera),
-            child: const Text('Take photo'),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(sheet, ImageSource.gallery),
-            child: const Text('Choose from library'),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(sheet, GameStep.ask),
-            child: const Text('Play truth or dare'),
-          ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(sheet),
-          child: const Text('Cancel'),
-        ),
-      ),
-    );
-    if (!mounted) return;
-    if (choice is ImageSource) await _pick(choice);
-    if (choice == GameStep.ask) {
+  Future<void> _attach() async {
+    final choice = await showPingMenu<String>(context, items: const [
+      MenuItem('camera', 'Take photo', CupertinoIcons.camera),
+      MenuItem(
+          'gallery', 'Choose from library', CupertinoIcons.photo_on_rectangle),
+      MenuItem('poll', 'Poll', CupertinoIcons.chart_bar_alt_fill),
+      MenuItem('game', 'Truth or dare', CupertinoIcons.game_controller),
+    ]);
+    if (choice == null || !mounted) return;
+    if (choice == 'game') {
       widget.onSend(
           const Draft(text: 'Truth or dare?', game: GameCard(GameStep.ask)));
+      return;
     }
+    if (choice != 'poll') {
+      await _pick(
+          choice == 'camera' ? ImageSource.camera : ImageSource.gallery);
+      return;
+    }
+    final poll = await askForPoll(context);
+    if (poll != null && mounted) widget.onSend(Draft(poll: poll));
   }
 
   void _send() {
@@ -188,6 +206,10 @@ class _ComposerState extends State<Composer> {
 
   Future<void> _startVoice({bool locked = false}) async {
     if (_voice != _Voice.off) return;
+    if (OngoingCall.instance.isActive) {
+      _say('You can record again when your call is over.');
+      return;
+    }
     _pressedAt = DateTime.now();
     _slide = 0;
     setState(() => _voice = _Voice.starting);
@@ -283,10 +305,10 @@ class _ComposerState extends State<Composer> {
               children: [
                 if (_voice == _Voice.off && widget.editing == null)
                   IconButton(
-                    tooltip: 'Photos and games',
-                    onPressed: _add,
+                    tooltip: 'Add a photo or poll',
+                    onPressed: _attach,
                     icon: Icon(CupertinoIcons.plus_circle_fill,
-                        size: 29, color: colors.secondary),
+                        color: colors.secondary),
                   ),
                 Expanded(
                   child: _voice != _Voice.off
@@ -476,7 +498,7 @@ class _ComposerState extends State<Composer> {
           child: Container(
             width: 34,
             height: 34,
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: AppColors.accent,
               shape: BoxShape.circle,
             ),
@@ -565,12 +587,12 @@ class _ComposerState extends State<Composer> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title,
+                EmojiText(title,
                     style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
                         color: colors.text)),
-                Text(text,
+                EmojiText(text,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 13, color: colors.secondary)),

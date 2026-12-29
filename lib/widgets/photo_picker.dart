@@ -4,6 +4,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'menu.dart';
+
 /// Profile and group photos are downloaded often, so they stay small.
 const _maxPhotoBytes = 150 * 1024;
 
@@ -18,30 +20,16 @@ class PickedPhoto {
 Future<PickedPhoto?> pickSmallPhoto(BuildContext context,
     {required bool hasPhoto}) async {
   final messenger = ScaffoldMessenger.of(context);
-  final choice = await showCupertinoModalPopup<String>(
-    context: context,
-    builder: (sheet) => CupertinoActionSheet(
-      actions: [
-        CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(sheet, 'camera'),
-          child: const Text('Take photo'),
-        ),
-        CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(sheet, 'gallery'),
-          child: const Text('Choose from library'),
-        ),
-        if (hasPhoto)
-          CupertinoActionSheetAction(
-            isDestructiveAction: true,
-            onPressed: () => Navigator.pop(sheet, 'remove'),
-            child: const Text('Remove photo'),
-          ),
-      ],
-      cancelButton: CupertinoActionSheetAction(
-        onPressed: () => Navigator.pop(sheet),
-        child: const Text('Cancel'),
-      ),
-    ),
+  final choice = await showPingMenu<String>(
+    context,
+    items: [
+      const MenuItem('camera', 'Take photo', CupertinoIcons.camera),
+      const MenuItem(
+          'gallery', 'Choose from library', CupertinoIcons.photo_on_rectangle),
+      if (hasPhoto)
+        const MenuItem('remove', 'Remove photo', CupertinoIcons.trash,
+            danger: true),
+    ],
   );
   if (choice == null) return null;
   if (choice == 'remove') return const PickedPhoto(null);
@@ -65,25 +53,10 @@ Future<PickedPhoto?> pickSmallPhoto(BuildContext context,
   return null;
 }
 
-/// A large photo for behind a chat, or null if none was picked.
-Future<Uint8List?> pickWallpaper(BuildContext context) async {
-  final messenger = ScaffoldMessenger.of(context);
-  try {
-    final file = await ImagePicker().pickImage(
-      source: ImageSource.gallery,
-      maxWidth: 1080,
-      maxHeight: 1920,
-      imageQuality: 65,
-    );
-    if (file == null) return null;
-    final bytes = await file.readAsBytes();
-    // Firebase can't save more than 1 MB in one place.
-    if (bytes.length <= 900 * 1024) return bytes;
-    messenger.showSnackBar(const SnackBar(
-        content: Text('That photo is too large. Try a different one.')));
-  } catch (_) {
-    messenger.showSnackBar(
-        const SnackBar(content: Text('Could not open that photo.')));
-  }
-  return null;
-}
+/// Asks whether to take a new photo or use one that is there already.
+Future<ImageSource?> choosePhotoSource(BuildContext context) =>
+    showPingMenu<ImageSource>(context, items: const [
+      MenuItem(ImageSource.camera, 'Take photo', CupertinoIcons.camera),
+      MenuItem(ImageSource.gallery, 'Choose from library',
+          CupertinoIcons.photo_on_rectangle),
+    ]);
