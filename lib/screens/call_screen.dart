@@ -406,6 +406,7 @@ class _CallScreenState extends State<CallScreen> {
     if (_call.phase != CallPhase.connected) return null;
     final first = widget.name.split(' ').first;
     if (_call.sharingScreen) return 'You are sharing your screen';
+    if (_call.cameraProblem != null) return _call.cameraProblem;
     if (_call.volume == 0) return 'Sound is off';
     if (_call.otherSharing) return '$first is sharing their screen';
     if (_call.otherMuted) return '$first is muted';
