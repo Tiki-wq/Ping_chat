@@ -89,8 +89,6 @@ class FirebaseChatService implements ChatService {
     People.instance.start(loadUser, loadGroupPhoto);
     Wallpapers.instance.start(this);
     _chatList.clear();
-    confirmationSent = false;
-    _showConfirmed();
     _blocksSub?.cancel();
     _blocksSub = null;
     blocked.value = const {};
@@ -302,57 +300,11 @@ class FirebaseChatService implements ChatService {
           : 'Could not create your account. Please try again.');
     }
     _setMe(AppUser(id: user.uid, name: name, username: username));
-    // The account works without it, and the link can be sent again.
-    sendConfirmation().ignore();
   }
 
   @override
   Future<bool> isUsernameTaken(String username) async =>
       (await _db.collection('usernames').doc(username).get()).exists;
-
-  @override
-  final ValueNotifier<String?> unconfirmedEmail = ValueNotifier(null);
-
-  @override
-  bool confirmationSent = false;
-
-  void _showConfirmed() {
-    final user = _auth.currentUser;
-    unconfirmedEmail.value =
-        user == null || user.emailVerified ? null : user.email;
-  }
-
-  @override
-  Future<void> sendConfirmation() async {
-    try {
-      await _auth.currentUser!.sendEmailVerification();
-      confirmationSent = true;
-    } on FirebaseAuthException catch (e) {
-      throw ChatException(_authMessage(e));
-    }
-  }
-
-  @override
-  Future<void> checkEmailConfirmed() async {
-    try {
-      await _auth.currentUser?.reload();
-    } on FirebaseAuthException catch (e) {
-      // Firebase asks to sign in again after the email was changed.
-      if (e.code == 'user-token-expired') return signOut();
-      throw ChatException(_authMessage(e));
-    }
-    _showConfirmed();
-  }
-
-  @override
-  Future<void> changeEmail(String email, String password) async {
-    await checkPassword(password);
-    try {
-      await _auth.currentUser!.verifyBeforeUpdateEmail(email);
-    } on FirebaseAuthException catch (e) {
-      throw ChatException(_authMessage(e));
-    }
-  }
 
   @override
   Future<void> signIn({required String email, required String password}) async {
