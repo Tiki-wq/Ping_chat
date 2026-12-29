@@ -20,7 +20,6 @@ import '../widgets/emoji_text.dart';
 import '../time_format.dart';
 import '../widgets/add_to_home.dart';
 import '../widgets/avatar.dart';
-import '../widgets/confirm_email.dart';
 import '../widgets/menu.dart';
 import '../widgets/motion.dart';
 import '../widgets/pull_to_refresh.dart';
@@ -571,9 +570,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                 style: TextStyle(color: colors.text, fontSize: 17),
               ),
             ),
-            if (_filter.isEmpty)
-              ConfirmEmailStrip(
-                  service: widget.service, child: const SetupStrip()),
+            if (_filter.isEmpty) const SetupStrip(),
             if (_filter.isEmpty)
               StoryRow(
                 me: _me,
