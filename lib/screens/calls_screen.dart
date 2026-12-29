@@ -3,6 +3,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import '../nicknames.dart';
 import '../start_call.dart';
 import '../people.dart';
 import '../services/chat_service.dart';
@@ -104,7 +105,10 @@ class _CallsScreenState extends State<CallsScreen> {
                   }
                   final calls = [
                     for (final call in snapshot.data!)
-                      if (!_onlyMissed || call.isMissed) call,
+                      if ((!_onlyMissed || call.isMissed) &&
+                          !widget.service.hidden.value.hidesChatWith(
+                              call.otherId, widget.service.me?.id ?? ''))
+                        call,
                   ];
                   if (calls.isEmpty) {
                     return _notice(
@@ -115,7 +119,8 @@ class _CallsScreenState extends State<CallsScreen> {
                                 'start one.');
                   }
                   return ListenableBuilder(
-                    listenable: People.instance,
+                    listenable:
+                        Listenable.merge([People.instance, Nicknames.instance]),
                     builder: (context, _) => ListView.builder(
                       padding: const EdgeInsets.only(bottom: 24),
                       itemCount: calls.length,

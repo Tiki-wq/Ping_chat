@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import '../nicknames.dart';
 import '../people.dart';
 import '../seen_stories.dart';
 import '../theme.dart';
@@ -96,7 +97,7 @@ class StoryRow extends StatelessWidget {
                 colors,
                 id: entry.key,
                 name: nameOf(entry.key),
-                label: nameOf(entry.key).split(' ').first,
+                label: shortName(entry.key, nameOf(entry.key)),
                 ring: _isNew(entry.value) ? AppColors.accent : colors.divider,
                 onTap: () => onOpen([for (final e in others) e.value], i),
                 note: noteOf(entry.key),
@@ -106,9 +107,9 @@ class StoryRow extends StatelessWidget {
                 colors,
                 id: id,
                 name: nameOf(id),
-                label: nameOf(id).split(' ').first,
+                label: shortName(id, nameOf(id)),
                 ring: null,
-                hint: '${nameOf(id).split(' ').first}’s profile',
+                hint: '${shortName(id, nameOf(id))}’s profile',
                 onTap: () => onProfile?.call(id),
                 note: noteOf(id),
               ),

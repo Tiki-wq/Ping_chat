@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'chat_themes.dart';
+import 'services/chat_service.dart';
 
 /// Your own background for a chat. Without a pattern or photo it is plain.
 class Wallpaper {
@@ -13,7 +14,8 @@ class Wallpaper {
   final Uint8List? photo;
 }
 
-/// Backgrounds you chose, by chat. Saved on this device and seen only by you.
+/// Backgrounds you chose, by chat. Seen only by you. Saved on this device, and
+/// photos in your account too, so your other devices have them.
 class Wallpapers extends ChangeNotifier {
   Wallpapers._();
 
@@ -25,7 +27,34 @@ class Wallpapers extends ChangeNotifier {
 
   final Map<String, Wallpaper> _all = {};
 
-  Wallpaper? of(String chatId) => _all[chatId];
+  ChatService? _service;
+  final Set<String> _asked = {};
+
+  /// Call when somebody signs in.
+  void start(ChatService service) {
+    _service = service;
+    _asked.clear();
+  }
+
+  Wallpaper? of(String chatId) {
+    if (!_all.containsKey(chatId) && _asked.add(chatId)) _fetch(chatId);
+    return _all[chatId];
+  }
+
+  /// Looks for a photo that was chosen on another device.
+  Future<void> _fetch(String chatId) async {
+    final service = _service;
+    try {
+      final photo = await service?.loadWallpaper(chatId);
+      if (photo == null || service != _service || _all.containsKey(chatId)) {
+        return;
+      }
+      _all[chatId] = Wallpaper(photo: photo);
+      notifyListeners();
+    } catch (_) {
+      // The background of the theme is shown instead.
+    }
+  }
 
   Future<void> load() async {
     try {
@@ -52,7 +81,9 @@ class Wallpapers extends ChangeNotifier {
   /// it could not be saved, so it is gone after a restart.
   Future<bool> choose(String chatId, Wallpaper? wall) async {
     wall == null ? _all.remove(chatId) : _all[chatId] = wall;
+    _asked.add(chatId);
     notifyListeners();
+    _service?.setWallpaper(chatId, wall?.photo).ignore();
     try {
       final saved = await SharedPreferences.getInstance();
       final key = '$_prefix$chatId';

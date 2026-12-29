@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 
+import '../hidden_chats.dart';
 import '../models.dart';
 import 'call_service.dart';
 import 'group_call_service.dart';
@@ -128,6 +129,18 @@ abstract class ChatService {
   /// Downloads the packed sound of a voice message.
   Future<Uint8List> loadVoice(String conversationId, Message message);
 
+  /// Opens a view once photo. After this it can't be opened again.
+  Future<Uint8List> openOnce(Conversation conversation, Message message);
+
+  /// Your own name for somebody. An empty one goes back to theirs.
+  Future<void> setNickname(String userId, String name);
+
+  /// Your own photo behind a chat, which nobody else sees.
+  Future<Uint8List?> loadWallpaper(String conversationId);
+
+  /// Null goes back to the theme.
+  Future<void> setWallpaper(String conversationId, Uint8List? photo);
+
   Future<void> setTheme(String conversationId, String themeId);
 
   /// Sets how long new messages last. Null keeps them.
@@ -160,6 +173,14 @@ abstract class ChatService {
   Future<void> setPinned(String conversationId, bool pinned);
   Future<void> setMuted(String conversationId, bool muted);
   Future<void> setArchived(String conversationId, bool archived);
+
+  /// The chats you hid, on all your devices.
+  ValueListenable<HiddenChats> get hidden;
+  Future<void> setChatHidden(String conversationId, bool hide);
+  Future<void> setHiddenPin(String pin);
+
+  /// Throws a ChatException if this is not your account password.
+  Future<void> checkPassword(String password);
 
   Future<void> renameGroup(Conversation group, String title);
   Future<void> setGroupPhoto(Conversation group, Uint8List? photo);

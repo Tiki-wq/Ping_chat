@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart'
     show RTCVideoView, RTCVideoViewObjectFit;
 
+import '../nicknames.dart';
 import '../ongoing_call.dart';
 import '../services/call_service.dart';
 import '../services/call_session.dart';
@@ -648,7 +649,8 @@ class _IncomingCallState extends State<IncomingCall> {
   Widget build(BuildContext context) => CallScreen(
         calls: widget.calls,
         session: _session,
-        name: widget.call.callerName,
+        name: Nicknames.instance.value[widget.call.callerId] ??
+            widget.call.callerName,
         userId: widget.call.callerId,
       );
 }

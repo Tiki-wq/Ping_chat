@@ -1,5 +1,8 @@
 import 'dart:typed_data';
 
+import 'nicknames.dart';
+import 'truth_or_dare.dart';
+
 class AppUser {
   const AppUser({
     required this.id,
@@ -306,7 +309,11 @@ class Conversation {
   bool isChatWith(String userId) =>
       !isGroup && lastText.isNotEmpty && members.contains(userId);
 
-  String nameOf(String userId) => names[userId] ?? 'Someone';
+  /// The name you gave them, or the one on their profile.
+  String nameOf(String userId) =>
+      Nicknames.instance.value[userId] ?? names[userId] ?? 'Someone';
+
+  String shortNameOf(String userId) => shortName(userId, nameOf(userId));
 
   String titleFor(String myId) {
     if (isGroup && title.isNotEmpty) return title;
@@ -407,6 +414,8 @@ class Draft {
     this.replyTo,
     this.poll,
     this.isNotice = false,
+    this.isOnce = false,
+    this.game,
   });
 
   /// A line in the middle of the chat, such as "changed the chat theme".
@@ -421,13 +430,20 @@ class Draft {
   final Poll? poll;
   final bool isNotice;
 
-  String get preview => previewOf(
-      text: text,
-      hasImage: image != null,
-      hasSticker: sticker != null,
-      hasGif: gif != null,
-      hasVoice: voice != null,
-      poll: poll);
+  /// The photo can be opened one time only.
+  final bool isOnce;
+  final GameCard? game;
+
+  String get preview =>
+      game?.previewOf(text) ??
+      previewOf(
+          text: text,
+          hasImage: image != null,
+          isOnce: isOnce,
+          hasSticker: sticker != null,
+          hasGif: gif != null,
+          hasVoice: voice != null,
+          poll: poll);
 }
 
 String previewOf({
@@ -437,9 +453,11 @@ String previewOf({
   required bool hasGif,
   required bool hasVoice,
   Poll? poll,
+  bool isOnce = false,
 }) {
   if (poll != null) return '📊 ${poll.question}';
   if (text.isNotEmpty) return text;
+  if (isOnce) return 'View once photo';
   if (hasImage) return 'Photo';
   if (hasSticker) return 'Sticker';
   if (hasGif) return 'GIF';
@@ -466,6 +484,9 @@ class Message {
     this.unsent = false,
     this.pending = false,
     this.expiresAt,
+    this.isOnce = false,
+    this.openedBy = const {},
+    this.game,
   });
 
   final String id;
@@ -494,6 +515,14 @@ class Message {
   /// True until the server has confirmed the message.
   final bool pending;
 
+  /// A photo that each person can open one time. It is saved apart from the
+  /// message and deleted once everybody has opened it.
+  final bool isOnce;
+  final Set<String> openedBy;
+
+  /// Set for the cards of Truth or dare.
+  final GameCard? game;
+
   /// When a disappearing message goes away.
   final DateTime? expiresAt;
 
@@ -506,23 +535,39 @@ class Message {
       !isNotice &&
       !pending &&
       text.isNotEmpty &&
+      game == null &&
       DateTime.now().difference(sentAt) < editFor;
 
   String get preview => unsent
       ? 'Message unsent'
-      : previewOf(
-          text: text,
-          hasImage: image != null,
-          hasSticker: sticker != null,
-          hasGif: gif != null,
-          hasVoice: voice != null,
-          poll: poll);
+      : game?.previewOf(text) ??
+          previewOf(
+              text: text,
+              hasImage: image != null,
+              isOnce: isOnce,
+              hasSticker: sticker != null,
+              hasGif: gif != null,
+              hasVoice: voice != null,
+              poll: poll);
 
   Message withVotes(Map<String, int> value) =>
       _with(text: text, reactions: reactions, isEdited: isEdited, votes: value);
 
   Message withReactions(Map<String, String> value) =>
       _with(text: text, reactions: value, isEdited: isEdited);
+
+  Message withOpened(String userId) => Message(
+        id: id,
+        senderId: senderId,
+        sentAt: sentAt,
+        text: text,
+        replyText: replyText,
+        replySenderId: replySenderId,
+        reactions: reactions,
+        expiresAt: expiresAt,
+        isOnce: isOnce,
+        openedBy: {...openedBy, userId},
+      );
 
   Message withText(String value) =>
       _with(text: value, reactions: reactions, isEdited: true);
@@ -552,6 +597,9 @@ class Message {
         unsent: unsent,
         pending: pending,
         expiresAt: expiresAt,
+        game: game,
+        isOnce: isOnce,
+        openedBy: openedBy,
       );
 
   Message asUnsent() => Message(

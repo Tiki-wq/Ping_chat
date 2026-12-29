@@ -6,15 +6,21 @@ import '../appearance.dart';
 import '../models.dart';
 import '../ongoing_call.dart';
 import '../services/chat_service.dart';
+import '../services/install.dart';
+import '../services/install_way.dart';
+import '../services/push.dart';
 import '../sounds.dart';
 import '../theme.dart';
+import '../widgets/add_to_home.dart';
 import '../widgets/menu.dart';
 import '../widgets/person_tile.dart';
 import '../widgets/photo_picker.dart';
 import '../widgets/settings_list.dart';
 import 'appearance_screen.dart';
 import 'edit_profile_screen.dart';
+import 'hidden_chats_screen.dart';
 import 'people_screen.dart';
+import 'pin_screen.dart';
 import 'privacy_screen.dart';
 import 'profile_screen.dart';
 
@@ -74,6 +80,11 @@ class _MeScreenState extends State<MeScreen> {
           content: Text('Your browser blocks notifications from Ping. Allow '
               'them in the site settings next to the address.')));
     }
+  }
+
+  Future<void> _openHidden() async {
+    if (!await unlockHidden(context, widget.service) || !mounted) return;
+    await _push(HiddenChatsScreen(service: widget.service));
   }
 
   Future<void> _signOut() async {
@@ -138,7 +149,9 @@ class _MeScreenState extends State<MeScreen> {
               );
             },
           ),
-          SettingsGroup(
+          ListenableBuilder(
+            listenable: Listenable.merge([Push.instance, Install.instance]),
+            builder: (context, _) => SettingsGroup(
               title: 'Look and sound',
               rows: [
                 SettingsRow(
@@ -160,7 +173,15 @@ class _MeScreenState extends State<MeScreen> {
                     setState(() {});
                   },
                 ),
-                if (Alerts.instance.isAvailable)
+                if (Push.instance.state != PushState.unavailable)
+                  SettingsRow(
+                    icon: CupertinoIcons.bell_fill,
+                    color: const Color(0xFFD4303A),
+                    label: 'Notifications',
+                    isOn: Push.instance.state == PushState.on,
+                    onChanged: (_) => changeNotifications(context),
+                  )
+                else if (Alerts.instance.isAvailable)
                   SettingsRow(
                     icon: CupertinoIcons.bell_fill,
                     color: const Color(0xFFD4303A),
@@ -168,17 +189,33 @@ class _MeScreenState extends State<MeScreen> {
                     isOn: Alerts.instance.isOn,
                     onChanged: _setAlerts,
                   ),
+                if (Install.instance.way != InstallWay.none)
+                  SettingsRow(
+                    icon: CupertinoIcons.plus_app_fill,
+                    color: const Color(0xFF2F6BFF),
+                    label: 'Add to Home Screen',
+                    onTap: () => addToHomeScreen(context),
+                  ),
               ],
-              note: Alerts.instance.isAvailable
+              note: Push.instance.state == PushState.unavailable &&
+                      Alerts.instance.isAvailable
                   ? 'Notifications come in while Ping is open in another tab or '
                       'window.'
-                  : null),
+                  : null,
+            ),
+          ),
           SettingsGroup(title: 'Account', rows: [
             SettingsRow(
               icon: CupertinoIcons.lock_fill,
               color: const Color(0xFF1B8549),
               label: 'Privacy and account',
               onTap: () => _push(PrivacyScreen(service: widget.service)),
+            ),
+            SettingsRow(
+              icon: CupertinoIcons.eye_slash_fill,
+              color: const Color(0xFF5A6072),
+              label: 'Hidden chats',
+              onTap: _openHidden,
             ),
             SettingsRow(
               icon: CupertinoIcons.square_arrow_right,

@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 
 import '../alerts.dart';
 import '../drafts.dart';
+import '../hidden_chats.dart';
 import '../models.dart';
+import '../nicknames.dart';
 import '../ongoing_call.dart';
 import '../people.dart';
 import '../services/call_service.dart';
@@ -16,6 +18,7 @@ import '../sounds.dart';
 import '../theme.dart';
 import '../widgets/emoji_text.dart';
 import '../time_format.dart';
+import '../widgets/add_to_home.dart';
 import '../widgets/avatar.dart';
 import '../widgets/menu.dart';
 import '../widgets/motion.dart';
@@ -25,6 +28,7 @@ import 'call_screen.dart';
 import 'chat_screen.dart';
 import 'group_call_screen.dart';
 import 'new_chat_screen.dart';
+import 'pin_screen.dart';
 import 'profile_screen.dart';
 import 'story_screens.dart';
 
@@ -82,6 +86,8 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     SeenStories.instance.load();
     WidgetsBinding.instance.addObserver(this);
     widget.service.blocked.addListener(_redraw);
+    widget.service.hidden.addListener(_hiddenChanged);
+    Nicknames.instance.addListener(_hiddenChanged);
     widget.service.friends.addListener(_friendsChanged);
     _setOnline(true);
     _online = Timer.periodic(const Duration(minutes: 2), (_) {
@@ -103,6 +109,8 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     Drafts.instance.removeListener(_redraw);
     _typingOver?.cancel();
     widget.service.blocked.removeListener(_redraw);
+    widget.service.hidden.removeListener(_hiddenChanged);
+    Nicknames.instance.removeListener(_hiddenChanged);
     widget.service.friends.removeListener(_friendsChanged);
     _online?.cancel();
     _callsSub?.cancel();
@@ -139,6 +147,34 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   }
 
+  HiddenChats get _hidden => widget.service.hidden.value;
+
+  /// Every chat that you did not hide.
+  List<Conversation> get _shown => [
+        for (final c in _chats)
+          if (!_hidden.ids.contains(c.id)) c
+      ];
+
+  void _hiddenChanged() {
+    if (!mounted) return;
+    setState(() {});
+    if (!_hidden.isLoaded) return;
+    widget.chats.value = _shown;
+    // Notifications use your own names, and never name a hidden chat.
+    Push.instance
+        .remember(names: Nicknames.instance.value, hidden: _hidden.ids);
+    _openTapped();
+  }
+
+  /// Stories of people whose chat you hid would give them away.
+  bool _showsStory(Story s) =>
+      !widget.service.blocked.value.containsKey(s.ownerId) &&
+      !_chats.any((c) =>
+          !c.isGroup &&
+          c.members.contains(s.ownerId) &&
+          s.ownerId != _me.id &&
+          _hidden.ids.contains(c.id));
+
   void _setOnline(bool value) =>
       widget.service.setOnline(value).catchError((Object _) {});
 
@@ -150,6 +186,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     if (visible == _isVisible) return;
     _isVisible = visible;
     _setOnline(visible);
+    if (visible) _lockHidden();
     if (!visible) {
       _leftAt = DateTime.now();
     } else if (DateTime.now().difference(_leftAt) >
@@ -157,6 +194,18 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       // The connection may have died in the meantime.
       _reload().ignore();
     }
+  }
+
+  /// True while a hidden chat is open.
+  bool _hiddenOpen = false;
+
+  /// Closes a hidden chat if you were away for a minute.
+  void _lockHidden() {
+    if (!_hiddenOpen ||
+        DateTime.now().difference(_leftAt) < const Duration(minutes: 1)) {
+      return;
+    }
+    Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   void _ring(Call call) {
@@ -167,9 +216,12 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       return;
     }
     calls.busy = true;
-    Alerts.instance.show(call.callerName,
-        call.video ? 'Incoming video call' : 'Incoming voice call',
-        tag: 'call');
+    if (Push.instance.state != PushState.on) {
+      Alerts.instance.show(
+          Nicknames.instance.value[call.callerId] ?? call.callerName,
+          call.video ? 'Incoming video call' : 'Incoming voice call',
+          tag: 'call');
+    }
     OngoingCall.instance.show(IncomingCall(calls: calls, call: call));
   }
 
@@ -182,7 +234,8 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     _chats = chats;
     // Not during a screen update.
     scheduleMicrotask(() {
-      if (mounted) widget.chats.value = chats;
+      if (mounted && _hidden.isLoaded) widget.chats.value = _shown;
+      _openTapped();
     });
     _typingOver?.cancel();
     if (chats.any((c) => c.typingNow(_me.id).isNotEmpty)) {
@@ -194,15 +247,19 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       _loadSuggestions(chats);
     } else {
       final fresh = chats.where((c) =>
+          !_hidden.ids.contains(c.id) &&
           !c.mutedBy.contains(_me.id) &&
           !c.archivedBy.contains(_me.id) &&
           (now[c.id] ?? 0) > (before[c.id] ?? 0));
       if (fresh.isNotEmpty) Sounds.instance.receive();
-      for (final c in fresh) {
+      // Real notifications come from the server, so nothing shows twice.
+      for (final c in Push.instance.state == PushState.on
+          ? const <Conversation>[]
+          : fresh) {
         Alerts.instance.show(c.titleFor(_me.id), c.lastText,
             tag: c.id,
             onOpen: () => Push.instance.tapped.value =
-                PushTap(to: _me.id, conversationId: c.id, isCall: false));
+                PushTap(to: _me.id, conversationId: c.id));
       }
     }
     return chats;
@@ -251,7 +308,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       fullscreenDialog: true,
       builder: (_) => IncomingGroupCall(
         title: chat.titleFor(_me.id),
-        callerName: chat.nameOf(call.startedBy).split(' ').first,
+        callerName: chat.shortNameOf(call.startedBy),
         video: call.video,
         stillGoing: widget.service
             .conversation(chat.id)
@@ -265,11 +322,12 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
 
   String _nameOf(String userId) {
     for (final c in _chats) {
-      final name = c.names[userId];
-      if (name != null) return name;
+      if (c.names.containsKey(userId)) return c.nameOf(userId);
     }
     // A friend you have not chatted with yet.
-    return People.instance.find(userId)?.name ?? 'Someone';
+    return Nicknames.instance.value[userId] ??
+        People.instance.find(userId)?.name ??
+        'Someone';
   }
 
   Future<void> _editNote() async {
@@ -362,13 +420,17 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
             muted ? CupertinoIcons.bell : CupertinoIcons.bell_slash),
         MenuItem('archive', archived ? 'Move back to chats' : 'Archive',
             CupertinoIcons.archivebox),
+        const MenuItem('hide', 'Hide with a PIN', CupertinoIcons.eye_slash),
         if ((chat.unread[_me.id] ?? 0) > 0)
           const MenuItem(
               'read', 'Mark as read', CupertinoIcons.checkmark_circle),
       ],
     );
-    if (choice == null) return;
+    if (choice == null || !mounted) return;
     final service = widget.service;
+    if (choice == 'hide' && !service.hidden.value.hasPin) {
+      if (!await unlockHidden(context, service) || !mounted) return;
+    }
     try {
       switch (choice) {
         case 'pin':
@@ -377,6 +439,14 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
           await service.setMuted(chat.id, !muted);
         case 'archive':
           await service.setArchived(chat.id, !archived);
+        case 'hide':
+          await service.setChatHidden(chat.id, true);
+          if (!mounted) return;
+          ScaffoldMessenger.of(context)
+            ..clearSnackBars()
+            ..showSnackBar(const SnackBar(
+                content:
+                    Text('Chat hidden. Find it in Me, under Hidden chats.')));
         case 'read':
           await service.markRead(chat.id);
       }
@@ -400,7 +470,8 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
   /// shows on top by itself, like any other call.
   void _openTapped() {
     final tap = Push.instance.tapped.value;
-    if (tap == null || !mounted) return;
+    if (tap == null || !mounted || !_hidden.isLoaded) return;
+    if (_unread == null) return; // The chats are still loading.
     if (tap.to != _me.id) {
       Push.instance.tapped.value = null;
       return;
@@ -421,12 +492,19 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _open(String conversationId) {
-    Navigator.of(context).push(CupertinoPageRoute<void>(
+  Future<void> _open(String conversationId) async {
+    // Looking somebody up is no way around the PIN.
+    final isHidden = _hidden.ids.contains(conversationId);
+    if (isHidden) {
+      if (!await unlockHidden(context, widget.service) || !mounted) return;
+      _hiddenOpen = true;
+    }
+    await Navigator.of(context).push(CupertinoPageRoute<void>(
       settings: RouteSettings(name: 'chat/$conversationId'),
       builder: (_) =>
           ChatScreen(service: widget.service, conversationId: conversationId),
     ));
+    if (isHidden) _hiddenOpen = false;
   }
 
   Future<void> _newChat() async {
@@ -443,6 +521,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
   List<Conversation> _visible(List<Conversation> all) {
     final q = _filter.trim().toLowerCase();
     final shown = all.where((c) {
+      if (_hidden.ids.contains(c.id)) return false;
       // A one-to-one chat appears once it has a first message.
       if (!c.isGroup && c.lastText.isEmpty) return false;
       final archived = c.archivedBy.contains(_me.id);
@@ -499,20 +578,21 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                 style: TextStyle(color: colors.text, fontSize: 17),
               ),
             ),
+            if (_filter.isEmpty) const SetupStrip(),
             if (_filter.isEmpty)
               StoryRow(
                 me: _me,
-                stories: _stories
-                    .where((s) =>
-                        !widget.service.blocked.value.containsKey(s.ownerId))
-                    .toList(),
+                stories: _stories.where(_showsStory).toList(),
                 nameOf: _nameOf,
                 onAdd: _newStory,
                 onOpen: _openStory,
                 people: {
                   ...widget.service.friends.value.ids,
                   ...widget.service.follows.value.following,
-                }.difference(widget.service.blocked.value.keys.toSet()),
+                }
+                    .difference(widget.service.blocked.value.keys.toSet())
+                    .where((id) => !_hidden.hidesChatWith(id, _me.id))
+                    .toSet(),
                 onNote: _editNote,
                 onProfile: (id) => openProfile(
                     context,
@@ -530,7 +610,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                     if (snapshot.hasError) {
                       return _notice(colors, 'Could not load your chats.');
                     }
-                    if (!snapshot.hasData) {
+                    if (!snapshot.hasData || !_hidden.isLoaded) {
                       return const Center(child: CupertinoActivityIndicator());
                     }
                     final chats = _visible(snapshot.data!);
@@ -577,7 +657,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
   }
 
   Widget _chips(AppColors colors) {
-    final archivedUnread = _chats
+    final archivedUnread = _shown
         .where(
             (c) => c.archivedBy.contains(_me.id) && (c.unread[_me.id] ?? 0) > 0)
         .length;
@@ -647,7 +727,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       if (c.lastSenderId == _me.id) {
         preview = 'You: $preview';
       } else if (c.isGroup) {
-        preview = '${c.nameOf(c.lastSenderId).split(' ').first}: $preview';
+        preview = '${c.shortNameOf(c.lastSenderId)}: $preview';
       }
     }
 

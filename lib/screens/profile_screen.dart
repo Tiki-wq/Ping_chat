@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models.dart';
+import '../nicknames.dart';
 import '../people.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
@@ -16,6 +17,7 @@ import '../widgets/note_bubble.dart';
 import '../widgets/safety.dart';
 import 'chat_screen.dart';
 import 'people_screen.dart';
+import 'pin_screen.dart';
 
 /// Where Ping lives on the web. A link with ?add=username opens a profile.
 const _home = 'https://ping-e0ae9.web.app/';
@@ -30,6 +32,25 @@ Future<void> copyProfileLink(BuildContext context, String username) async {
     ..showSnackBar(const SnackBar(content: Text('Link copied.')));
 }
 
+/// Lets you give somebody a name that only you see. Empty goes back to theirs.
+Future<void> editNickname(BuildContext context, ChatService service,
+    String userId, String realName) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final text = await askForText(context,
+      title: 'Edit name',
+      value: Nicknames.instance.value[userId] ?? realName,
+      maxLength: 40,
+      message: 'Only you see this name. Leave it empty to use theirs.');
+  if (text == null) return;
+  final name = text.trim();
+  try {
+    await service.setNickname(userId, name == realName ? '' : name);
+  } catch (_) {
+    messenger.showSnackBar(const SnackBar(
+        content: Text('That did not go through. Please try again.')));
+  }
+}
+
 /// Opens the chat with one person, and makes it first if there is none.
 Future<void> openChatWith(
     BuildContext context, ChatService service, AppUser user) async {
@@ -37,6 +58,11 @@ Future<void> openChatWith(
   final messenger = ScaffoldMessenger.of(context);
   try {
     final id = await service.openConversation([user]);
+    // Looking somebody up is no way around the PIN of a hidden chat.
+    if (service.hidden.value.ids.contains(id) &&
+        (!context.mounted || !await unlockHidden(context, service))) {
+      return;
+    }
     await navigator.push(CupertinoPageRoute<void>(
         builder: (_) => ChatScreen(service: service, conversationId: id)));
   } catch (_) {
@@ -103,8 +129,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final isBlocked = _service.blocked.value.containsKey(user.id);
     final choice = await showPingMenu<String>(
       context,
-      title: user.name,
+      title: Nicknames.instance.value[user.id] ?? user.name,
       items: [
+        const MenuItem('name', 'Edit name', CupertinoIcons.pencil),
         const MenuItem('link', 'Copy profile link', CupertinoIcons.link),
         MenuItem('block', isBlocked ? 'Unblock' : 'Block',
             CupertinoIcons.hand_raised,
@@ -114,6 +141,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
     if (!mounted) return;
     switch (choice) {
+      case 'name':
+        await editNickname(context, _service, user.id, user.name);
       case 'link':
         await copyProfileLink(context, user.username);
       case 'block':
@@ -140,7 +169,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final colors = AppColors.of(context);
     return Scaffold(
       body: ListenableBuilder(
-        listenable: Listenable.merge([People.instance, _service.blocked]),
+        listenable: Listenable.merge(
+            [People.instance, _service.blocked, Nicknames.instance]),
         builder: (context, _) {
           final user = People.instance.find(widget.user.id) ?? widget.user;
           final isBlocked = _service.blocked.value.containsKey(user.id);
@@ -286,6 +316,7 @@ class ProfileTop extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final top = MediaQuery.paddingOf(context).top;
+    final given = Nicknames.instance.value[user.id];
     return Column(
       children: [
         SizedBox(
@@ -337,7 +368,7 @@ class ProfileTop extends StatelessWidget {
         const SizedBox(height: 10),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: EmojiText(user.name,
+          child: EmojiText(given ?? user.name,
               textAlign: TextAlign.center,
               style: TextStyle(
                   fontSize: 26,
@@ -345,7 +376,10 @@ class ProfileTop extends StatelessWidget {
                   color: colors.text)),
         ),
         if (user.username.isNotEmpty)
-          Text('@${user.username}',
+          Text(
+              given == null
+                  ? '@${user.username}'
+                  : '${user.name}  @${user.username}',
               style: TextStyle(fontSize: 16, color: colors.secondary)),
         if (user.noteNow.isNotEmpty)
           Padding(
@@ -405,7 +439,7 @@ class ProfileCount extends StatelessWidget {
 }
 
 /// A photo on the whole screen, to look at closely.
-void showPhoto(BuildContext context, Uint8List bytes) =>
+Future<void> showPhoto(BuildContext context, Uint8List bytes) =>
     Navigator.of(context).push(CupertinoPageRoute<void>(
       fullscreenDialog: true,
       builder: (_) => Scaffold(

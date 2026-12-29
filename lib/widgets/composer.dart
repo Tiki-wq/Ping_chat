@@ -10,6 +10,7 @@ import '../ongoing_call.dart';
 import '../services/mic_error.dart';
 import '../services/voice_recorder.dart';
 import '../theme.dart';
+import '../truth_or_dare.dart';
 import 'emoji_text.dart';
 import '../voice_player.dart';
 import 'menu.dart';
@@ -62,6 +63,9 @@ class _ComposerState extends State<Composer> {
 
   final _text = EmojiTextController();
   Uint8List? _image;
+
+  /// The photo can be opened one time only.
+  bool _once = false;
 
   /// Put aside while you change an older message.
   String _keptText = '';
@@ -156,8 +160,14 @@ class _ComposerState extends State<Composer> {
       MenuItem(
           'gallery', 'Choose from library', CupertinoIcons.photo_on_rectangle),
       MenuItem('poll', 'Poll', CupertinoIcons.chart_bar_alt_fill),
+      MenuItem('game', 'Truth or dare', CupertinoIcons.game_controller),
     ]);
     if (choice == null || !mounted) return;
+    if (choice == 'game') {
+      widget.onSend(
+          const Draft(text: 'Truth or dare?', game: GameCard(GameStep.ask)));
+      return;
+    }
     if (choice != 'poll') {
       await _pick(
           choice == 'camera' ? ImageSource.camera : ImageSource.gallery);
@@ -171,13 +181,15 @@ class _ComposerState extends State<Composer> {
     if (!_canSend) return;
     final text = _text.text.trim();
     final image = _image;
+    final once = _once && image != null;
     _idle?.cancel();
     _typingSentAt = null; // Sending a message also clears the typing state.
     setState(() {
       _text.clear();
       _image = null;
+      _once = false;
     });
-    widget.onSend(Draft(text: text, image: image));
+    widget.onSend(Draft(text: text, image: image, isOnce: once));
   }
 
   Future<void> _sticker() async {
@@ -309,7 +321,7 @@ class _ComposerState extends State<Composer> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (_image != null) _photoPreview(),
+                              if (_image != null) _photoPreview(colors),
                               Row(
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
@@ -498,23 +510,64 @@ class _ComposerState extends State<Composer> {
     );
   }
 
-  Widget _photoPreview() {
+  Widget _photoPreview(AppColors colors) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-      child: Stack(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: Image.memory(_image!,
-                width: 120, height: 120, fit: BoxFit.cover),
+          Stack(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Image.memory(_image!,
+                    width: 120, height: 120, fit: BoxFit.cover),
+              ),
+              Positioned(
+                top: 4,
+                right: 4,
+                child: GestureDetector(
+                  onTap: () => setState(() {
+                    _image = null;
+                    _once = false;
+                  }),
+                  child: const Icon(CupertinoIcons.xmark_circle_fill,
+                      color: Colors.white, size: 26, semanticLabel: 'Remove'),
+                ),
+              ),
+            ],
           ),
-          Positioned(
-            top: 4,
-            right: 4,
-            child: GestureDetector(
-              onTap: () => setState(() => _image = null),
-              child: const Icon(CupertinoIcons.xmark_circle_fill,
-                  color: Colors.white, size: 26, semanticLabel: 'Remove'),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Semantics(
+              button: true,
+              toggled: _once,
+              child: GestureDetector(
+                onTap: () => setState(() => _once = !_once),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  decoration: BoxDecoration(
+                    color: _once ? AppColors.accent : colors.background,
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.looks_one_outlined,
+                          size: 21, color: _once ? Colors.white : colors.text),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text('View once',
+                            style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: _once ? Colors.white : colors.text)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
         ],

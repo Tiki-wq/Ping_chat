@@ -24,7 +24,7 @@ class MainActivity : FlutterActivity() {
     }
 
     // Android never changes the sound of a channel that exists. To use another
-    // ringtone, give the channel a new id here and in functions/push.js.
+    // ringtone, give the channel a new id here.
     private fun createChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val messages = NotificationChannel(
