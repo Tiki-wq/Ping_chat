@@ -18,6 +18,13 @@ class OngoingCall extends ChangeNotifier {
   bool _canShrink = false;
   VoidCallback? _hangUp;
 
+  /// Set to a chat whose games should open below the call.
+  final wantsGames = ValueNotifier<String?>(null);
+
+  void openGames(String chatId) {
+    if (shrink()) wantsGames.value = chatId;
+  }
+
   /// Set for a call with one other person.
   String? withUser;
 

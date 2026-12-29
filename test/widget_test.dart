@@ -11,6 +11,7 @@ import 'package:ping_chat/services/live_streams.dart';
 import 'package:ping_chat/time_format.dart';
 import 'package:ping_chat/voice_codec.dart';
 import 'package:ping_chat/widgets/sticker_sheet.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _CountingService extends DemoChatService {
   int refreshes = 0;
@@ -23,9 +24,11 @@ class _CountingService extends DemoChatService {
 }
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   testWidgets('shows the chat list', (tester) async {
     await tester.pumpWidget(PingApp(service: DemoChatService()));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.text('Chats'), findsWidgets); // The title and the tab.
     expect(find.text('Amina Bello'), findsOneWidget);
     expect(find.text('Project team'), findsOneWidget);
@@ -75,7 +78,7 @@ void main() {
   testWidgets('swiping down reloads chats and messages', (tester) async {
     final service = _CountingService();
     await tester.pumpWidget(PingApp(service: service));
-    await tester.pump();
+    await tester.pumpAndSettle();
     await tester.fling(find.text('Amina Bello'), const Offset(0, 300), 1000);
     await tester.pumpAndSettle();
     expect(service.refreshes, 1);

@@ -2,9 +2,11 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../ongoing_call.dart';
-import '../call_config.dart';
 import '../services/call_check.dart';
+import '../services/relay.dart';
+import '../chat_locks.dart';
 import '../services/chat_service.dart';
+import '../widgets/pin_pad.dart';
 import '../theme.dart';
 import '../widgets/emoji_text.dart';
 import '../widgets/avatar.dart';
@@ -46,12 +48,13 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
     setState(() {
       _testing = false;
       _callTest = works
-          ? 'This network works for calls. Run the test on the other phone '
-              'too.'
+          ? 'This network works for calls, using '
+              '${Relay.instance.isOwn ? 'Ping’s own relay' : 'the free shared relay'}. '
+              'Run the test on the other phone too.'
           : 'Ping can’t reach the call relay from here. Calls on the same '
               'Wi-Fi can still work, but calls between different networks may '
               'not. Try another network. If it fails everywhere, '
-              '${hasOwnRelay ? 'check your relay account.' : 'the free shared relay is probably down.'}';
+              '${Relay.instance.isOwn ? 'Ping’s relay may be down.' : 'the free shared relay is probably down.'}';
     });
   }
 
@@ -101,6 +104,17 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
           ),
         ),
       );
+
+  Future<void> _changePin() async {
+    final had = ChatLocks.instance.hasPin;
+    if (had &&
+        !await askForPin(context, widget.service, title: 'Your PIN now')) {
+      return;
+    }
+    if (!mounted) return;
+    if (await choosePin(context)) _say('Your chat PIN is saved.');
+    if (mounted) setState(() {});
+  }
 
   Future<void> _unblock(String id, String name) async {
     try {
@@ -194,6 +208,25 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
                     ],
                   ),
           ),
+          heading('Hidden and locked chats'),
+          SizedBox(
+            height: 50,
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: colors.text,
+                side: BorderSide(color: colors.divider),
+              ),
+              onPressed: _changePin,
+              child: Text(
+                  ChatLocks.instance.hasPin
+                      ? 'Change chat PIN'
+                      : 'Choose a chat PIN',
+                  style: const TextStyle(fontSize: 17)),
+            ),
+          ),
+          note('Press and hold a chat to hide it or lock it. The PIN keeps '
+              'people who borrow your phone out of those chats. It works on '
+              'this device only.'),
           heading('Calls'),
           SizedBox(
             height: 50,

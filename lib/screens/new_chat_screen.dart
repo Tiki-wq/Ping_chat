@@ -14,14 +14,14 @@ class NewChatScreen extends StatefulWidget {
   const NewChatScreen({
     super.key,
     required this.service,
-    this.suggested = const [],
+    this.suggest,
     this.addingTo,
   });
 
   final ChatService service;
 
   /// Shown until the user starts typing a name.
-  final List<AppUser> suggested;
+  final Future<List<Suggestion>> Function()? suggest;
 
   /// Set when adding people to a group. The screen then returns the people
   /// instead of opening a chat.
@@ -43,6 +43,23 @@ class _NewChatScreenState extends State<NewChatScreen> {
   bool _searching = false;
   bool _busy = false;
   String? _error;
+  List<AppUser> _suggested = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _suggest();
+  }
+
+  Future<void> _suggest() async {
+    try {
+      final people = await widget.suggest?.call() ?? const [];
+      if (mounted)
+        setState(() => _suggested = [for (final s in people) s.user]);
+    } catch (_) {
+      // Suggestions are an extra, so everything works without them.
+    }
+  }
 
   @override
   void dispose() {
@@ -123,7 +140,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
     final colors = AppColors.of(context);
     final searching = _query.trim().isNotEmpty;
     final group = widget.addingTo;
-    final people = (searching ? _results : widget.suggested)
+    final people = (searching ? _results : _suggested)
         .where((u) => !(group?.members.contains(u.id) ?? false))
         .toList();
     return Scaffold(

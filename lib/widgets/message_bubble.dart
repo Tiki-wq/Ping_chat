@@ -5,9 +5,13 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../chat_themes.dart';
+import '../data_saver.dart';
+import '../mentions.dart';
 import '../models.dart';
 import '../theme.dart';
 import 'emoji_text.dart';
+import 'game_bubble.dart';
+import 'event.dart';
 import 'poll.dart';
 import 'pop_in.dart';
 import 'sticker_sheet.dart';
@@ -27,6 +31,11 @@ class MessageBubble extends StatelessWidget {
     this.onImageTap,
     this.myId = '',
     this.onVote,
+    this.onOpenOnce,
+    this.isGroup = false,
+    this.game = const GameActions(),
+    this.playCard,
+    this.names = const {},
   });
 
   final Message message;
@@ -44,6 +53,19 @@ class MessageBubble extends StatelessWidget {
 
   /// Null takes your vote in a poll back.
   final ValueChanged<int?>? onVote;
+
+  /// Opens a view once photo. Null if you can't.
+  final VoidCallback? onOpenOnce;
+  final bool isGroup;
+  final GameActions game;
+
+  bool get openedByMe => message.openedBy.contains(myId);
+
+  /// Shown for a game.
+  final Widget? playCard;
+
+  /// First names of the people in a group, to show who is mentioned.
+  final Set<String> names;
 
   static final _onlyEmoji =
       RegExp(r'^[\p{Extended_Pictographic}\u200d\ufe0f\s]+$', unicode: true);
@@ -165,7 +187,22 @@ class MessageBubble extends StatelessWidget {
               onVote: onVote,
             ),
           ),
-        if (hasText && bigEmoji)
+        if (message.event != null)
+          _bubble(
+            colors,
+            EventView(
+              event: message.event!,
+              votes: message.votes,
+              myId: myId,
+              color: isMine ? Colors.white : colors.text,
+              onVote: onVote,
+            ),
+          ),
+        if (message.play != null && playCard != null) playCard!,
+        if (message.isOnce) _once(colors),
+        if (message.game != null)
+          GameBubble(message: message, actions: game)
+        else if (hasText && bigEmoji)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child:
@@ -177,7 +214,7 @@ class MessageBubble extends StatelessWidget {
             Text.rich(
               TextSpan(
                 children: [
-                  ...emojiSpans(message.text, 16.5),
+                  ..._words(colors),
                   if (message.isEdited)
                     const TextSpan(
                         text: '  Edited', style: TextStyle(fontSize: 12)),
@@ -192,6 +229,26 @@ class MessageBubble extends StatelessWidget {
           ),
       ],
     );
+  }
+
+  List<InlineSpan> _words(AppColors colors) {
+    final text = message.text;
+    final found =
+        names.isEmpty ? const <(int, int)>[] : mentionsIn(text, names);
+    if (found.isEmpty) return emojiSpans(text, 16.5);
+    final spans = <InlineSpan>[];
+    var at = 0;
+    for (final (start, end) in found) {
+      spans
+        ..addAll(emojiSpans(text.substring(at, start), 16.5))
+        ..add(TextSpan(
+            text: text.substring(start, end),
+            style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: isMine ? Colors.white : colors.tint)));
+      at = end;
+    }
+    return spans..addAll(emojiSpans(text.substring(at), 16.5));
   }
 
   Widget _bubble(AppColors colors, Widget child) => CustomPaint(
@@ -209,6 +266,48 @@ class MessageBubble extends StatelessWidget {
         ),
       );
 
+  Widget _once(AppColors colors) {
+    final opened = message.openedBy.length;
+    final isOver = isMine ? opened > 0 : openedByMe;
+    final color = isMine ? Colors.white : colors.text;
+    final text = isMine
+        ? opened == 0
+            ? 'View once photo'
+            : isGroup
+                ? 'Opened by $opened'
+                : 'Opened'
+        : openedByMe
+            ? 'Opened'
+            : 'Tap to view photo';
+    return Semantics(
+      button: onOpenOnce != null,
+      child: GestureDetector(
+        onTap: onOpenOnce,
+        child: _bubble(
+          colors,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(isOver ? CupertinoIcons.eye_slash : Icons.looks_one_outlined,
+                  size: 22,
+                  color: onOpenOnce == null ? color : AppColors.accent),
+              const SizedBox(width: 9),
+              Flexible(
+                child: Text(text,
+                    style: TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: onOpenOnce == null
+                            ? FontWeight.w400
+                            : FontWeight.w600,
+                        color: color)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _gif(AppColors colors, Gif gif) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6),
         child: ClipRRect(
@@ -219,14 +318,16 @@ class MessageBubble extends StatelessWidget {
               aspectRatio: (gif.width / gif.height).clamp(0.6, 2.4).toDouble(),
               child: ColoredBox(
                 color: colors.field,
-                child: Image.network(
-                  gif.url,
-                  fit: BoxFit.cover,
-                  gaplessPlayback: true,
-                  semanticLabel: 'GIF',
-                  errorBuilder: (_, __, ___) => Center(
-                    child: Text('GIF not available',
-                        style: TextStyle(color: colors.secondary)),
+                child: _WhenWanted(
+                  child: Image.network(
+                    gif.url,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    semanticLabel: 'GIF',
+                    errorBuilder: (_, __, ___) => Center(
+                      child: Text('GIF not available',
+                          style: TextStyle(color: colors.secondary)),
+                    ),
                   ),
                 ),
               ),
@@ -277,6 +378,38 @@ class MessageBubble extends StatelessWidget {
       ),
     );
   }
+}
+
+/// With the data saver on, a GIF waits for a tap before it is downloaded.
+class _WhenWanted extends StatefulWidget {
+  const _WhenWanted({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_WhenWanted> createState() => _WhenWantedState();
+}
+
+class _WhenWantedState extends State<_WhenWanted> {
+  bool _wanted = !DataSaver.instance.isOn;
+
+  @override
+  Widget build(BuildContext context) => _wanted
+      ? widget.child
+      : Semantics(
+          button: true,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => setState(() => _wanted = true),
+            child: Center(
+              child: Text('Tap to load GIF',
+                  style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.of(context).text)),
+            ),
+          ),
+        );
 }
 
 /// Draws the rounded bubble with its curved tail. It is always drawn as a

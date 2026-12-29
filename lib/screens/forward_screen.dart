@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../chat_locks.dart';
 import '../models.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
@@ -46,7 +47,8 @@ class _ForwardScreenState extends State<ForwardScreen> {
         image: m.image,
         sticker: m.sticker,
         gif: m.gif,
-        poll: m.poll);
+        poll: m.poll,
+        event: m.event);
     final chats = _chosen.values.toList();
     await Future.wait([
       for (final chat in chats)
@@ -89,7 +91,9 @@ class _ForwardScreenState extends State<ForwardScreen> {
         builder: (context, snapshot) {
           final chats = [
             for (final c in snapshot.data ?? const <Conversation>[])
-              if (c.isGroup || c.lastText.isNotEmpty) c,
+              if ((c.isGroup || c.lastText.isNotEmpty) &&
+                  !ChatLocks.instance.isHidden(c.id))
+                c,
           ];
           if (snapshot.hasError || !snapshot.hasData || chats.isEmpty) {
             return Center(

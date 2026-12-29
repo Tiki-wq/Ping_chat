@@ -2,8 +2,12 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 
+import '../feedback.dart';
+import '../hidden_chats.dart';
 import '../models.dart';
 import 'call_service.dart';
+import 'community_service.dart';
+import 'game_service.dart';
 import 'group_call_service.dart';
 
 /// Everything the screens need from a backend. The app has two versions:
@@ -14,6 +18,11 @@ abstract class ChatService {
   /// Voice and video calls, or null where they are not available.
   CallService? get calls;
   GroupCallService? get groupCalls;
+  GameService get games;
+  CommunityService get communities;
+
+  /// True while there is no connection.
+  ValueListenable<bool> get offline;
 
   /// The signed-in user, or null.
   AppUser? get me;
@@ -28,12 +37,18 @@ abstract class ChatService {
   Future<void> signIn({required String email, required String password});
   Future<void> signOut();
 
+  /// For the sign-up page, so it works before there is an account.
+  Future<bool> isUsernameTaken(String username);
+
   /// Emails a link for choosing a new password.
   Future<void> resetPassword(String email);
 
   /// Deletes your account for good. Asks for the password again, so nobody
   /// can do it on a phone you left open.
   Future<void> deleteAccount(String password);
+
+  /// Throws a [ChatException] if this is not your account's password.
+  Future<void> checkPassword(String password);
 
   /// Names of the people you blocked, by user id.
   ValueListenable<Map<String, String>> get blocked;
@@ -45,6 +60,17 @@ abstract class ChatService {
     String conversationId = '',
     Message? message,
   });
+
+  // Feedback about Ping. Everyone can send it, only its maker can read it.
+
+  Future<void> sendFeedback(NewFeedback note);
+
+  /// How much is still to do, or null if this account may not read it.
+  Future<int?> openFeedback();
+  Stream<List<FeedbackNote>> feedback();
+  Future<Uint8List?> feedbackPhoto(String id);
+  Future<void> setFeedbackDone(FeedbackNote note, bool done);
+  Future<void> deleteFeedback(FeedbackNote note);
 
   // Friends.
 
@@ -72,6 +98,14 @@ abstract class ChatService {
 
   /// Shows a few words above your photo for a day. Empty takes them away.
   Future<void> setNote(String note);
+
+  /// Month and day, such as "07-24". Empty takes it away.
+  Future<void> setBirthday(String birthday);
+
+  /// Messages you kept, newest first. Only you can see them.
+  Stream<List<SavedMessage>> savedMessages();
+  Future<void> saveMessage(Conversation chat, Message message);
+  Future<void> dropSaved(String messageId);
 
   /// Friends you have in common with somebody, by user id.
   Future<List<String>> mutualsWith(String userId);
@@ -128,6 +162,18 @@ abstract class ChatService {
   /// Downloads the packed sound of a voice message.
   Future<Uint8List> loadVoice(String conversationId, Message message);
 
+  /// Opens a view once photo. After this it can't be opened again.
+  Future<Uint8List> openOnce(Conversation conversation, Message message);
+
+  /// Your own name for somebody. An empty one goes back to theirs.
+  Future<void> setNickname(String userId, String name);
+
+  /// Your own photo behind a chat, which nobody else sees.
+  Future<Uint8List?> loadWallpaper(String conversationId);
+
+  /// Null goes back to the theme.
+  Future<void> setWallpaper(String conversationId, Uint8List? photo);
+
   Future<void> setTheme(String conversationId, String themeId);
 
   /// Sets how long new messages last. Null keeps them.
@@ -160,6 +206,14 @@ abstract class ChatService {
   Future<void> setPinned(String conversationId, bool pinned);
   Future<void> setMuted(String conversationId, bool muted);
   Future<void> setArchived(String conversationId, bool archived);
+
+  /// The chats you hid, on all your devices.
+  ValueListenable<HiddenChats> get hidden;
+  Future<void> setChatHidden(String conversationId, bool hide);
+
+  /// Keeps it in the list, but asks for the PIN before it opens.
+  Future<void> setChatLocked(String conversationId, bool lock);
+  Future<void> setHiddenPin(String pin);
 
   Future<void> renameGroup(Conversation group, String title);
   Future<void> setGroupPhoto(Conversation group, Uint8List? photo);
