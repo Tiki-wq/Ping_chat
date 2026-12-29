@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ping_chat/chat_locks.dart';
 import 'package:ping_chat/data_saver.dart';
+import 'package:ping_chat/games_open.dart';
 import 'package:ping_chat/main.dart';
 import 'package:ping_chat/mentions.dart';
 import 'package:ping_chat/models.dart';
@@ -17,6 +18,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    gamesAreOpen = true;
     // The list of one test must not reach the next.
     ChatLocks.instance.start(DemoChatService());
     await DataSaver.instance.setOn(false);

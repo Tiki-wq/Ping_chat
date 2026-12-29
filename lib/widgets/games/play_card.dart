@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../games/match.dart';
 import '../../games/quiz.dart';
+import '../../games_open.dart';
 import '../../theme.dart';
 import '../emoji_text.dart';
 import '../motion.dart';
@@ -28,9 +29,11 @@ class PlayCard extends StatefulWidget {
 }
 
 class _PlayCardState extends State<PlayCard> {
-  late final Stream<Match?> _stream = widget.watch();
+  late final Stream<Match?> _stream =
+      gamesAreOpen ? widget.watch() : const Stream.empty();
 
   (String, String) _words(Match? m) {
+    if (!gamesAreOpen) return (widget.play.kind.about, 'Coming soon');
     if (m == null) return (widget.play.kind.about, 'Open');
     final isIn = m.players.contains(widget.myId);
     if (m.isDone) {
@@ -110,18 +113,19 @@ class _PlayCardState extends State<PlayCard> {
                       fontSize: 15, height: 1.3, color: colors.secondary)),
               const SizedBox(height: 12),
               Pressable(
-                onTap: widget.onOpen,
+                onTap: gamesAreOpen ? widget.onOpen : null,
                 child: Container(
                   height: 42,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                      color: AppColors.accent,
+                      color: gamesAreOpen ? AppColors.accent : colors.divider,
                       borderRadius: BorderRadius.circular(14)),
                   child: Text(action,
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w600,
-                          color: Colors.white)),
+                          color:
+                              gamesAreOpen ? Colors.white : colors.secondary)),
                 ),
               ),
             ],

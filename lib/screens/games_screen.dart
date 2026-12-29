@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../games/match.dart';
+import '../games_open.dart';
 import '../models.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
@@ -30,8 +31,10 @@ class GamesScreen extends StatefulWidget {
 }
 
 class _GamesScreenState extends State<GamesScreen> {
-  late final Stream<List<Match>> _week = widget.service.games
-      .since(widget.conversation.id, weekStart(DateTime.now()));
+  late final Stream<List<Match>> _week = gamesAreOpen
+      ? widget.service.games
+          .since(widget.conversation.id, weekStart(DateTime.now()))
+      : const Stream.empty();
   late final String _myId = widget.service.me!.id;
   PlayKind? _starting;
 
@@ -59,39 +62,65 @@ class _GamesScreenState extends State<GamesScreen> {
     }
   }
 
-  Widget _card(PlayKind kind) => Pressable(
-        onTap: () => _start(kind),
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: _looks[kind]!),
-            borderRadius: BorderRadius.circular(24),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _card(PlayKind kind) => gamesAreOpen
+      ? Pressable(onTap: () => _start(kind), child: _face(kind))
+      : Semantics(
+          label: '${kind.title}, coming soon',
+          excludeSemantics: true,
+          child: Stack(
+            fit: StackFit.passthrough,
             children: [
-              SizedBox(
-                height: 40,
-                child: _starting == kind
-                    ? const CupertinoActivityIndicator(color: Colors.white)
-                    : EmojiText(kind.emoji,
-                        style: const TextStyle(fontSize: 32)),
+              Opacity(opacity: 0.45, child: _face(kind)),
+              Positioned(
+                top: 14,
+                right: 12,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(10)),
+                  child: const Text('Coming soon',
+                      textScaler: TextScaler.noScaling,
+                      style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF111318))),
+                ),
               ),
-              const SizedBox(height: 8),
-              Text(kind.title,
-                  style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white)),
-              const SizedBox(height: 3),
-              Text(kind.about,
-                  style: const TextStyle(
-                      fontSize: 13.5, height: 1.3, color: Colors.white)),
             ],
           ),
+        );
+
+  Widget _face(PlayKind kind) => Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: _looks[kind]!),
+          borderRadius: BorderRadius.circular(24),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              height: 40,
+              child: _starting == kind
+                  ? const CupertinoActivityIndicator(color: Colors.white)
+                  : EmojiText(kind.emoji, style: const TextStyle(fontSize: 32)),
+            ),
+            const SizedBox(height: 8),
+            Text(kind.title,
+                style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white)),
+            const SizedBox(height: 3),
+            Text(kind.about,
+                style: const TextStyle(
+                    fontSize: 13.5, height: 1.3, color: Colors.white)),
+          ],
         ),
       );
 
@@ -172,7 +201,13 @@ class _GamesScreenState extends State<GamesScreen> {
                     ),
                   ),
               ],
-              heading('Start a game'),
+              heading(gamesAreOpen ? 'Start a game' : 'Coming soon'),
+              if (!gamesAreOpen)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+                  child: Text('We are still getting the games ready.',
+                      style: TextStyle(fontSize: 16, color: colors.secondary)),
+                ),
               for (var i = 0; i < PlayKind.values.length; i += columns)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -188,38 +223,41 @@ class _GamesScreenState extends State<GamesScreen> {
                     ),
                   ),
                 ),
-              heading('This week'),
-              if (board.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: Text(
-                      'No points yet. The board starts again every Monday.',
-                      style: TextStyle(fontSize: 16, color: colors.secondary)),
-                )
-              else
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: ScoreList(
-                      scores: board,
-                      name: _nameOf,
-                      fullName: widget.conversation.nameOf),
-                ),
-              SettingsGroup(
-                note: 'Your questions are mixed into the next games of this '
-                    'chat.',
-                rows: [
-                  SettingsRow(
-                    icon: CupertinoIcons.pencil,
-                    color: const Color(0xFF7A4DF3),
-                    label: 'Your own questions',
-                    onTap: () => Navigator.of(context).push(
-                        CupertinoPageRoute<void>(
-                            builder: (_) => QuestionsScreen(
-                                service: widget.service,
-                                conversation: widget.conversation))),
+              if (gamesAreOpen) ...[
+                heading('This week'),
+                if (board.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Text(
+                        'No points yet. The board starts again every Monday.',
+                        style:
+                            TextStyle(fontSize: 16, color: colors.secondary)),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: ScoreList(
+                        scores: board,
+                        name: _nameOf,
+                        fullName: widget.conversation.nameOf),
                   ),
-                ],
-              ),
+                SettingsGroup(
+                  note: 'Your questions are mixed into the next games of this '
+                      'chat.',
+                  rows: [
+                    SettingsRow(
+                      icon: CupertinoIcons.pencil,
+                      color: const Color(0xFF7A4DF3),
+                      label: 'Your own questions',
+                      onTap: () => Navigator.of(context).push(
+                          CupertinoPageRoute<void>(
+                              builder: (_) => QuestionsScreen(
+                                  service: widget.service,
+                                  conversation: widget.conversation))),
+                    ),
+                  ],
+                ),
+              ],
             ],
           );
         },

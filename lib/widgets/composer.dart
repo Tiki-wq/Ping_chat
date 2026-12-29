@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../games_open.dart';
 import '../data_saver.dart';
 import '../mentions.dart';
 import '../models.dart';
@@ -175,7 +176,8 @@ class _ComposerState extends State<Composer> {
       const MenuItem(
           'gallery', 'Choose from library', CupertinoIcons.photo_on_rectangle),
       if (widget.onGames != null)
-        const MenuItem('games', 'Games', CupertinoIcons.game_controller),
+        MenuItem('games', 'Games', CupertinoIcons.game_controller,
+            detail: gamesAreOpen ? null : 'Coming soon'),
       const MenuItem('game', 'Truth or dare', CupertinoIcons.question_circle),
       const MenuItem('poll', 'Poll', CupertinoIcons.chart_bar_alt_fill),
       const MenuItem('event', 'Event', CupertinoIcons.calendar),
