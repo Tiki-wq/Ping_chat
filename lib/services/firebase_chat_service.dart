@@ -17,6 +17,7 @@ import 'announce.dart';
 import 'call_service.dart';
 import 'chat_service.dart';
 import 'group_call_service.dart';
+import 'kept_streams.dart';
 import 'live_streams.dart';
 import 'push.dart';
 import 'relay.dart';
@@ -90,6 +91,7 @@ class FirebaseChatService implements ChatService {
     People.instance.start(loadUser, loadGroupPhoto);
     Wallpapers.instance.start(this);
     _chatList.clear();
+    _openMessages.clear();
     _blocksSub?.cancel();
     _blocksSub = null;
     blocked.value = const {};
@@ -760,7 +762,7 @@ class FirebaseChatService implements ChatService {
     }
   }
 
-  static const _maxCircle = 40;
+  static const _maxCircle = 10;
 
   Future<Map<String, Set<String>>> _loadCircle() async {
     final known = _circle;
@@ -773,7 +775,7 @@ class FirebaseChatService implements ChatService {
     final lists = await Future.wait([
       for (final id in some)
         _friendsOf(id)
-            .limit(100)
+            .limit(30)
             .get()
             .then((s) => {for (final d in s.docs) d.id})
             // Somebody who keeps their list private.
@@ -786,15 +788,9 @@ class FirebaseChatService implements ChatService {
   @override
   Future<List<String>> mutualsWith(String userId) async {
     final mine = friends.value.ids.where((id) => id != userId).toList();
-    if (mine.length <= _maxCircle) {
-      return [
-        for (final entry in (await _loadCircle()).entries)
-          if (entry.key != userId && entry.value.contains(userId)) entry.key,
-      ];
-    }
-    // With many friends, only asks each of them about this one person.
+    // Asks some of them about this one person. Every one counts as a read.
     final known = await Future.wait([
-      for (final id in mine.take(300))
+      for (final id in mine.take(25))
         _friendsOf(id)
             .doc(userId)
             .get()
@@ -810,7 +806,7 @@ class FirebaseChatService implements ChatService {
 
   @override
   Future<List<Suggestion>> quickAdd(List<Conversation> mine) async {
-    const wanted = 20;
+    const wanted = 12;
     bool canAdd(String id) =>
         id != _uid &&
         !blocked.value.containsKey(id) &&
@@ -1098,10 +1094,25 @@ class FirebaseChatService implements ChatService {
       _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
 
   Future<void> _refresh() async {
+    // Asks the server itself, so this only succeeds if we are really online.
+    Future<void> ask(int seconds) => _conversations
+        .where('members', arrayContains: _uid)
+        .limit(1)
+        .get(const GetOptions(source: Source.server))
+        .timeout(Duration(seconds: seconds));
+
     // A phone that slept can keep a dead connection open for minutes. Turning
-    // the network off and on makes Firestore connect again and catch up. Not
-    // during a call, which is set up over the same connection.
-    if (!(_calls?.busy ?? false)) {
+    // the network off and on makes Firestore connect again and catch up, but
+    // then everything on screen is checked again, which counts as reads. So
+    // only if there is no answer. Not during a call, which is set up over the
+    // same connection.
+    var works = true;
+    try {
+      await ask(4);
+    } catch (_) {
+      works = false;
+    }
+    if (!works && !(_calls?.busy ?? false)) {
       try {
         await _db.disableNetwork();
       } finally {
@@ -1113,12 +1124,7 @@ class FirebaseChatService implements ChatService {
       _stopFriends();
       _startFriends();
     }
-    // Asks the server itself, so this only succeeds if we are really online.
-    await _conversations
-        .where('members', arrayContains: _uid)
-        .limit(1)
-        .get(const GetOptions(source: Source.server))
-        .timeout(const Duration(seconds: 12));
+    if (!works) await ask(12);
   }
 
   @override
@@ -1130,7 +1136,13 @@ class FirebaseChatService implements ChatService {
           }));
 
   @override
-  Stream<List<Message>> messages(String conversationId, {required int limit}) {
+  Stream<List<Message>> messages(String conversationId, {required int limit}) =>
+      _openMessages.follow(
+          '$conversationId $limit', () => _loadMessages(conversationId, limit));
+
+  final _openMessages = KeptStreams<List<Message>>();
+
+  Stream<List<Message>> _loadMessages(String conversationId, int limit) {
     final newest = _conversations
         .doc(conversationId)
         .collection('messages')
@@ -1333,6 +1345,9 @@ class FirebaseChatService implements ChatService {
       if (!draft.isNotice) 'spoke.$_uid': true,
       for (final id in conversation.othersThan(_uid))
         'unread.$id': FieldValue.increment(1),
+      // Whoever writes has read the rest. Here it costs nothing extra.
+      'unread.$_uid': 0,
+      'lastRead.$_uid': FieldValue.serverTimestamp(),
     });
     await batch.commit();
     announce(_token, {'chat': conversation.id, 'message': message.id}).ignore();
