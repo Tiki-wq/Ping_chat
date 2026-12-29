@@ -18,6 +18,7 @@ import 'chat_service.dart';
 import 'group_call_service.dart';
 import 'live_streams.dart';
 import 'push.dart';
+import 'shared_list.dart';
 
 /// Data layout in Firestore:
 ///   users/{uid}                          name, username
@@ -86,6 +87,7 @@ class FirebaseChatService implements ChatService {
   void _startPeople() {
     People.instance.start(loadUser, loadGroupPhoto);
     Wallpapers.instance.start(this);
+    _chatList.clear();
     _blocksSub?.cancel();
     _blocksSub = null;
     blocked.value = const {};
@@ -985,14 +987,20 @@ class FirebaseChatService implements ChatService {
     );
   }
 
+  final _chatList = SharedList<Conversation>();
+
   @override
   Stream<List<Conversation>> conversations() {
     final mine = _conversations.where('members', arrayContains: _uid);
-    return _live.follow(mine.snapshots).map((s) => [
-          for (final d in s.docs)
-            _orNull(() => _conversationFrom(d.id, d.data())),
-        ].nonNulls.toList()
-          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)));
+    return _live.follow(mine.snapshots).map((s) {
+      final list = [
+        for (final d in s.docs)
+          _orNull(() => _conversationFrom(d.id, d.data())),
+      ].nonNulls.toList()
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      _chatList.put(list);
+      return list;
+    });
   }
 
   Future<void>? _refreshing;
@@ -1026,11 +1034,12 @@ class FirebaseChatService implements ChatService {
   }
 
   @override
-  Stream<Conversation?> conversation(String id) =>
-      _live.follow(_conversations.doc(id).snapshots).map((doc) {
-        final data = doc.data();
-        return data == null ? null : _conversationFrom(doc.id, data);
-      });
+  Stream<Conversation?> conversation(String id) => _chatList.follow(
+      (chat) => chat.id == id,
+      () => _live.follow(_conversations.doc(id).snapshots).map((doc) {
+            final data = doc.data();
+            return data == null ? null : _conversationFrom(doc.id, data);
+          }));
 
   @override
   Stream<List<Message>> messages(String conversationId, {required int limit}) {
