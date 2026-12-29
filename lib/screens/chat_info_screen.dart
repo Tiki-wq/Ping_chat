@@ -3,10 +3,13 @@ import 'package:flutter/material.dart';
 
 import '../chat_themes.dart';
 import '../models.dart';
+import '../nicknames.dart';
 import '../people.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
+import '../wallpapers.dart';
 import '../widgets/avatar.dart';
+import '../widgets/emoji_text.dart';
 import '../widgets/photo_picker.dart';
 import '../widgets/safety.dart';
 import 'new_chat_screen.dart';
@@ -59,6 +62,77 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('That did not go through. Please try again.')));
     }
+  }
+
+  Future<void> _nickname(Conversation chat, String userId) async {
+    final given = Nicknames.instance.value[userId];
+    final real = chat.names[userId] ?? '';
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => _NameDialog(start: given ?? real, real: real),
+    );
+    if (name == null) return;
+    // Typing their own name again is the same as having no other name.
+    await _try(
+        () => widget.service.setNickname(userId, name == real ? '' : name));
+    if (mounted) setState(() {});
+  }
+
+  bool _savingWall = false;
+
+  Future<void> _pickWallpaper(Conversation chat) async {
+    final photo = await pickWallpaper(context);
+    if (photo == null || !mounted) return;
+    setState(() => _savingWall = true);
+    await _try(() => widget.service.setWallpaper(chat.id, photo));
+    if (mounted) setState(() => _savingWall = false);
+  }
+
+  Widget _wallpaper(AppColors colors, Conversation chat, ChatTheme theme) {
+    final photo = Wallpapers.instance.find(chat.id);
+    return Row(
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(14),
+          child: SizedBox(
+            width: 72,
+            height: 104,
+            child: ColoredBox(
+              color: colors.field,
+              child: ChatWallpaper(
+                theme: theme,
+                photo: photo,
+                child: _savingWall
+                    ? const Center(child: CupertinoActivityIndicator())
+                    : const SizedBox.expand(),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextButton(
+                onPressed: _savingWall ? null : () => _pickWallpaper(chat),
+                child: Text(photo == null ? 'Choose a photo' : 'Change photo',
+                    style: const TextStyle(fontSize: 17)),
+              ),
+              if (photo != null)
+                TextButton(
+                  onPressed: _savingWall
+                      ? null
+                      : () => _try(
+                          () => widget.service.setWallpaper(chat.id, null)),
+                  child: const Text('Remove photo',
+                      style: TextStyle(fontSize: 17, color: AppColors.danger)),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   Future<bool> _try(Future<void> Function() work) async {
@@ -240,7 +314,15 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
             textAlign: TextAlign.center,
             style: TextStyle(
                 fontSize: 24, fontWeight: FontWeight.w700, color: colors.text)),
-        if (other != null) _about(colors, other),
+        if (other != null) ...[
+          _about(colors, other),
+          Center(
+            child: TextButton(
+              onPressed: () => _nickname(chat, other),
+              child: const Text('Edit name'),
+            ),
+          ),
+        ],
         if (chat.isGroup)
           Center(
             child: TextButton(
@@ -286,6 +368,13 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
           ],
         ),
         note('Everyone in this chat sees the same theme.'),
+        heading('Wallpaper'),
+        ListenableBuilder(
+          listenable: Wallpapers.instance,
+          builder: (context, _) => _wallpaper(colors, chat, theme),
+        ),
+        note('Only you see your wallpaper. It covers the pattern of the '
+            'theme.'),
         heading('Disappearing messages'),
         Container(
           decoration: BoxDecoration(
@@ -421,12 +510,15 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
           return Column(
             children: [
               const SizedBox(height: 3),
+              if (Nicknames.instance.value.containsKey(userId))
+                Text(user.name,
+                    style: TextStyle(fontSize: 15, color: colors.secondary)),
               Text('@${user.username}',
                   style: TextStyle(fontSize: 15, color: colors.secondary)),
               if (user.bio.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                  child: Text(user.bio,
+                  child: EmojiText(user.bio,
                       textAlign: TextAlign.center,
                       style: TextStyle(
                           fontSize: 16, height: 1.35, color: colors.text)),
@@ -502,5 +594,56 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
               end: Alignment.bottomCenter,
               colors: shades),
         ),
+      );
+}
+
+class _NameDialog extends StatefulWidget {
+  const _NameDialog({required this.start, required this.real});
+
+  final String start;
+  final String real;
+
+  @override
+  State<_NameDialog> createState() => _NameDialogState();
+}
+
+class _NameDialogState extends State<_NameDialog> {
+  late final _name = TextEditingController(text: widget.start);
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _save() => Navigator.of(context).pop(_name.text.trim());
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Edit name'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _name,
+              autofocus: true,
+              maxLength: 40,
+              textCapitalization: TextCapitalization.words,
+              onSubmitted: (_) => _save(),
+              decoration:
+                  InputDecoration(hintText: widget.real, counterText: ''),
+            ),
+            const SizedBox(height: 12),
+            const Text('Only you see this name. Leave it empty to use '
+                'theirs.'),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel')),
+          TextButton(onPressed: _save, child: const Text('Save')),
+        ],
       );
 }

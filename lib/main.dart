@@ -6,10 +6,11 @@ import 'config.dart';
 import 'firebase_options.dart';
 import 'models.dart';
 import 'screens/auth_screen.dart';
-import 'screens/chats_screen.dart';
+import 'screens/home_screen.dart';
 import 'services/chat_service.dart';
 import 'services/demo_chat_service.dart';
 import 'services/firebase_chat_service.dart';
+import 'services/screen_watch.dart';
 import 'sounds.dart';
 import 'theme.dart';
 
@@ -17,6 +18,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Sounds.instance.load();
   await Appearance.instance.load();
+  // In case Ping was closed while a view once photo was open.
+  ScreenWatch.instance.protect(false);
   ChatService service;
   if (useFirebase) {
     await Firebase.initializeApp(
@@ -59,7 +62,7 @@ class _PingAppState extends State<PingApp> {
             final user = snapshot.data;
             return user == null
                 ? AuthScreen(service: widget.service)
-                : ChatsScreen(key: ValueKey(user.id), service: widget.service);
+                : HomeScreen(key: ValueKey(user.id), service: widget.service);
           },
         ),
       ),

@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import '../chat_themes.dart';
 import '../models.dart';
 import '../theme.dart';
+import 'emoji_text.dart';
+import 'game_bubble.dart';
 import 'pop_in.dart';
 import 'sticker_sheet.dart';
 import 'voice_bubble.dart';
@@ -22,6 +24,10 @@ class MessageBubble extends StatelessWidget {
     this.replyName,
     this.onLongPress,
     this.onImageTap,
+    this.onOpenOnce,
+    this.openedByMe = false,
+    this.isGroup = false,
+    this.game = const GameActions(),
   });
 
   final Message message;
@@ -34,6 +40,12 @@ class MessageBubble extends StatelessWidget {
   final String? replyName;
   final VoidCallback? onLongPress;
   final VoidCallback? onImageTap;
+
+  /// Opens a view once photo. Null if you can't.
+  final VoidCallback? onOpenOnce;
+  final bool openedByMe;
+  final bool isGroup;
+  final GameActions game;
 
   static final _onlyEmoji =
       RegExp(r'^[\p{Extended_Pictographic}\u200d\ufe0f\s]+$', unicode: true);
@@ -66,7 +78,7 @@ class MessageBubble extends StatelessWidget {
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: colors.background, width: 2),
                     ),
-                    child: Text(
+                    child: EmojiText(
                       reactions.toSet().join() +
                           (reactions.length > 1 ? ' ${reactions.length}' : ''),
                       style: TextStyle(fontSize: 13, color: colors.text),
@@ -127,6 +139,7 @@ class MessageBubble extends StatelessWidget {
               ),
             ),
           ),
+        if (message.isOnce) _once(colors),
         if (message.sticker != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -143,23 +156,23 @@ class MessageBubble extends StatelessWidget {
               load: loadVoice,
             ),
           ),
-        if (hasText && bigEmoji)
+        if (message.game != null)
+          GameBubble(message: message, actions: game)
+        else if (hasText && bigEmoji)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Text(message.text, style: const TextStyle(fontSize: 46)),
+            child:
+                EmojiText(message.text, style: const TextStyle(fontSize: 46)),
           )
         else if (hasText)
           _bubble(
             colors,
-            Text.rich(
-              TextSpan(
-                text: message.text,
-                children: [
-                  if (message.isEdited)
-                    const TextSpan(
-                        text: '  Edited', style: TextStyle(fontSize: 12)),
-                ],
-              ),
+            EmojiText(
+              message.text,
+              after: message.isEdited
+                  ? const TextSpan(
+                      text: '  Edited', style: TextStyle(fontSize: 12))
+                  : null,
               style: TextStyle(
                 color: isMine ? Colors.white : colors.text,
                 fontSize: 16.5,
@@ -185,6 +198,48 @@ class MessageBubble extends StatelessWidget {
           child: child,
         ),
       );
+
+  Widget _once(AppColors colors) {
+    final opened = message.openedBy.length;
+    final isOver = isMine ? opened > 0 : openedByMe;
+    final color = isMine ? Colors.white : colors.text;
+    final text = isMine
+        ? opened == 0
+            ? 'View once photo'
+            : isGroup
+                ? 'Opened by $opened'
+                : 'Opened'
+        : openedByMe
+            ? 'Opened'
+            : 'Tap to view photo';
+    return Semantics(
+      button: onOpenOnce != null,
+      child: GestureDetector(
+        onTap: onOpenOnce,
+        child: _bubble(
+          colors,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(isOver ? CupertinoIcons.eye_slash : Icons.looks_one_outlined,
+                  size: 22,
+                  color: onOpenOnce == null ? color : AppColors.accent),
+              const SizedBox(width: 9),
+              Flexible(
+                child: Text(text,
+                    style: TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: onOpenOnce == null
+                            ? FontWeight.w400
+                            : FontWeight.w600,
+                        color: color)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _gif(AppColors colors, Gif gif) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -244,7 +299,7 @@ class MessageBubble extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 1),
-          Text(
+          EmojiText(
             message.replyText!,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,

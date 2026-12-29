@@ -5,12 +5,14 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../nicknames.dart';
 import '../models.dart';
 import '../seen_stories.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
 import '../time_format.dart';
 import '../widgets/avatar.dart';
+import '../widgets/emoji_text.dart';
 
 /// Backgrounds for a story with words only. White text is readable on all.
 const storyColors = [
@@ -400,7 +402,7 @@ class _StoryViewerState extends State<StoryViewer>
               if (story.hasPhoto && story.text.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.all(18),
-                  child: Text(story.text,
+                  child: EmojiText(story.text,
                       textAlign: TextAlign.center,
                       style:
                           const TextStyle(color: Colors.white, fontSize: 17)),
@@ -421,7 +423,7 @@ class _StoryViewerState extends State<StoryViewer>
   Widget _words(Story story) => Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(28),
-          child: Text(story.text,
+          child: EmojiText(story.text,
               textAlign: TextAlign.center,
               style: const TextStyle(
                   color: Colors.white,
@@ -483,7 +485,7 @@ class _StoryViewerState extends State<StoryViewer>
                       child: SizedBox.square(
                         dimension: 46,
                         child: Center(
-                            child: Text(emoji,
+                            child: EmojiText(emoji,
                                 style: const TextStyle(fontSize: 27))),
                       ),
                     ),
@@ -501,7 +503,8 @@ class _StoryViewerState extends State<StoryViewer>
               cursorColor: Colors.white,
               style: const TextStyle(color: Colors.white, fontSize: 16),
               decoration: InputDecoration(
-                hintText: 'Reply to ${widget.name.split(' ').first}',
+                hintText:
+                    'Reply to ${shortName(widget.stories.first.ownerId, widget.name)}',
                 hintStyle: const TextStyle(color: Colors.white),
                 counterText: '',
                 filled: true,
