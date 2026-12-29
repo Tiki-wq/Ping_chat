@@ -51,6 +51,7 @@ void openGroupCall(
         .ignore();
   }
   OngoingCall.instance.show(GroupCallScreen(
+    onGames: () => OngoingCall.instance.openGames(chat.id),
     calls: calls,
     session: session,
     title: chat.titleFor(groupCalls.me.id),
@@ -182,6 +183,7 @@ class GroupCallScreen extends StatefulWidget {
     required this.title,
     required this.myName,
     required this.nameOf,
+    this.onGames,
   });
 
   /// Shared with one-to-one calls, so only one call can be open.
@@ -190,6 +192,7 @@ class GroupCallScreen extends StatefulWidget {
   final String title;
   final String myName;
   final String Function(String userId) nameOf;
+  final VoidCallback? onGames;
 
   @override
   State<GroupCallScreen> createState() => _GroupCallScreenState();
@@ -257,6 +260,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           .join(', ');
       return 'Could not connect to $names. Try another network.';
     }
+    if (_call.cameraProblem != null) return _call.cameraProblem!;
     final others = _call.peers.length;
     return others == 0 ? 'Waiting for others to join' : '${others + 1} people';
   }
@@ -488,6 +492,9 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
                 _call.speakerOn ? 'Speaker' : 'Earpiece',
                 () => _call.setSpeaker(!_call.speakerOn),
                 on: _call.speakerOn),
+          if (widget.onGames != null)
+            CallButton(
+                CupertinoIcons.game_controller, 'Games', widget.onGames!),
           CallButton(CupertinoIcons.phone_down_fill, 'Leave', _call.hangUp,
               color: AppColors.danger),
         ],

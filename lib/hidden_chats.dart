@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart';
 class HiddenChats {
   const HiddenChats(
       {this.ids = const {},
+      this.locked = const {},
       this.salt = '',
       this.pinHash = '',
       this.isLoaded = true});
@@ -17,6 +18,9 @@ class HiddenChats {
   static const loading = HiddenChats(isLoaded: false);
 
   final Set<String> ids;
+
+  /// Still in the list, but closed until the PIN is typed.
+  final Set<String> locked;
   final String salt;
   final String pinHash;
   final bool isLoaded;

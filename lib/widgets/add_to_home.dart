@@ -6,6 +6,7 @@ import '../services/install.dart';
 import '../services/install_way.dart';
 import '../services/push.dart';
 import '../theme.dart';
+import 'info_strip.dart';
 
 /// Opens the browser's install box, or shows the steps where there is none.
 Future<void> addToHomeScreen(BuildContext context) async {
@@ -200,25 +201,20 @@ class _SetupStripState extends State<SetupStrip> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
     return ListenableBuilder(
       listenable: Listenable.merge([Install.instance, Push.instance]),
       builder: (context, _) {
         final push = Push.instance.state;
         if (!_pushClosed && push == PushState.off) {
-          return _strip(colors, 'Get notified about messages and calls',
-              'Turn on', _busy ? null : _turnOn, _pushKey);
+          return _strip('Get notified about messages and calls', 'Turn on',
+              _busy ? null : _turnOn, _pushKey);
         }
         if (!_pushClosed && push == PushState.needsHome) {
-          return _strip(
-              colors,
-              'To get notifications, add Ping to your Home Screen',
-              'Add',
-              () => addToHomeScreen(context),
-              _pushKey);
+          return _strip('To get notifications, add Ping to your Home Screen',
+              'Add', () => addToHomeScreen(context), _pushKey);
         }
         if (!_homeClosed && Install.instance.way != InstallWay.none) {
-          return _strip(colors, 'Add Ping to your Home Screen', 'Add',
+          return _strip('Add Ping to your Home Screen', 'Add',
               () => addToHomeScreen(context), _homeKey);
         }
         return const SizedBox.shrink();
@@ -226,42 +222,15 @@ class _SetupStripState extends State<SetupStrip> {
     );
   }
 
-  Widget _strip(AppColors colors, String text, String button,
-          VoidCallback? onTap, String key) =>
-      Container(
-        margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-        padding: const EdgeInsets.fromLTRB(12, 5, 0, 5),
-        decoration: BoxDecoration(
-          color: colors.field,
-          borderRadius: BorderRadius.circular(14),
+  Widget _strip(String text, String button, VoidCallback? onTap, String key) =>
+      InfoStrip(
+        leading: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Image.asset('assets/logo.png', width: 34, height: 34),
         ),
-        child: Row(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: Image.asset('assets/logo.png', width: 34, height: 34),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(text,
-                  style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                      color: colors.text)),
-            ),
-            TextButton(
-              onPressed: onTap,
-              child: Text(button,
-                  style: const TextStyle(
-                      fontSize: 16, fontWeight: FontWeight.w600)),
-            ),
-            IconButton(
-              tooltip: 'Close',
-              onPressed: () => _close(key),
-              icon:
-                  Icon(CupertinoIcons.xmark, size: 17, color: colors.secondary),
-            ),
-          ],
-        ),
+        text: text,
+        button: button,
+        onTap: onTap,
+        onClose: () => _close(key),
       );
 }

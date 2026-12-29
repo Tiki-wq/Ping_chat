@@ -94,8 +94,8 @@ class _CallsScreenState extends State<CallsScreen> {
                     return _notice(
                         colors,
                         _notPublished(snapshot.error)
-                            ? 'Your calls can’t be shown yet. The new Firestore '
-                                'rules and indexes need to be published first.'
+                            ? 'Your calls are still being prepared. Try again '
+                                'in a few minutes.'
                             : 'Could not load your calls. Check your '
                                 'connection.',
                         retry: true);
@@ -122,7 +122,7 @@ class _CallsScreenState extends State<CallsScreen> {
                     listenable:
                         Listenable.merge([People.instance, Nicknames.instance]),
                     builder: (context, _) => ListView.builder(
-                      padding: const EdgeInsets.only(bottom: 24),
+                      padding: const EdgeInsets.only(bottom: 144),
                       itemCount: calls.length,
                       itemBuilder: (_, i) => _tile(colors, calls[i], i),
                     ),

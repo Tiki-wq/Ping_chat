@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'nicknames.dart';
 import 'truth_or_dare.dart';
+import 'games/match.dart';
 
 class AppUser {
   const AppUser({
@@ -15,6 +16,7 @@ class AppUser {
     this.banner = 0,
     this.note = '',
     this.noteAt,
+    this.birthday = '',
   });
 
   final String id;
@@ -36,6 +38,19 @@ class AppUser {
   final String note;
   final DateTime? noteAt;
 
+  /// Month and day, such as "07-24", or nothing. Never the year.
+  final String birthday;
+
+  bool hasBirthdayOn(DateTime day) {
+    if (birthday.isEmpty) return false;
+    final date = '${'${day.month}'.padLeft(2, '0')}-'
+        '${'${day.day}'.padLeft(2, '0')}';
+    // In most years there is no 29 February.
+    final isLeap = DateTime(day.year, 2, 29).month == 2;
+    return birthday == date ||
+        (birthday == '02-29' && date == '02-28' && !isLeap);
+  }
+
   static const noteLasts = Duration(hours: 24);
 
   /// The note, or nothing once a day has passed.
@@ -53,6 +68,7 @@ class AppUser {
     int? banner,
     String? note,
     DateTime? noteAt,
+    String? birthday,
   }) =>
       AppUser(
         id: id,
@@ -62,6 +78,7 @@ class AppUser {
         photo: photo == null ? this.photo : photo(),
         note: note ?? this.note,
         noteAt: noteAt ?? this.noteAt,
+        birthday: birthday ?? this.birthday,
         hidesSeen: hidesSeen ?? this.hidesSeen,
         hidesFriends: hidesFriends ?? this.hidesFriends,
         banner: banner ?? this.banner,
@@ -179,6 +196,38 @@ class Poll {
 
   final String question;
   final List<String> options;
+}
+
+/// An invitation. People answer with a vote, like in a poll.
+class Event {
+  const Event({required this.title, required this.at, this.place = ''});
+
+  static const answers = ['Going', 'Maybe', 'Can’t go'];
+
+  final String title;
+  final String place;
+  final DateTime at;
+}
+
+/// A message you kept for later.
+class SavedMessage {
+  const SavedMessage({
+    required this.id,
+    required this.conversationId,
+    required this.from,
+    required this.chat,
+    required this.text,
+    required this.at,
+  });
+
+  final String id;
+  final String conversationId;
+
+  /// The names of who wrote it, and of the chat.
+  final String from;
+  final String chat;
+  final String text;
+  final DateTime at;
 }
 
 enum FriendState { none, asked, askedMe, friends }
@@ -413,6 +462,8 @@ class Draft {
     this.voice,
     this.replyTo,
     this.poll,
+    this.event,
+    this.play,
     this.isNotice = false,
     this.isOnce = false,
     this.game,
@@ -428,11 +479,28 @@ class Draft {
   final VoiceRecording? voice;
   final Message? replyTo;
   final Poll? poll;
+  final Event? event;
+  final PlayInfo? play;
   final bool isNotice;
 
   /// The photo can be opened one time only.
   final bool isOnce;
   final GameCard? game;
+
+  /// The same message as an answer to another one.
+  Draft inReplyTo(Message? message) => Draft(
+      text: text,
+      image: image,
+      sticker: sticker,
+      gif: gif,
+      voice: voice,
+      poll: poll,
+      event: event,
+      play: play,
+      isNotice: isNotice,
+      isOnce: isOnce,
+      game: game,
+      replyTo: message);
 
   String get preview =>
       game?.previewOf(text) ??
@@ -443,7 +511,9 @@ class Draft {
           hasSticker: sticker != null,
           hasGif: gif != null,
           hasVoice: voice != null,
-          poll: poll);
+          poll: poll,
+          event: event,
+          play: play);
 }
 
 String previewOf({
@@ -454,7 +524,11 @@ String previewOf({
   required bool hasVoice,
   Poll? poll,
   bool isOnce = false,
+  Event? event,
+  PlayInfo? play,
 }) {
+  if (play != null) return '${play.kind.emoji} ${play.kind.title}';
+  if (event != null) return '📅 ${event.title}';
   if (poll != null) return '📊 ${poll.question}';
   if (text.isNotEmpty) return text;
   if (isOnce) return 'View once photo';
@@ -479,6 +553,8 @@ class Message {
     this.reactions = const {},
     this.poll,
     this.votes = const {},
+    this.event,
+    this.play,
     this.isNotice = false,
     this.isEdited = false,
     this.unsent = false,
@@ -508,6 +584,8 @@ class Message {
 
   /// Which answer each person chose, by user id.
   final Map<String, int> votes;
+  final Event? event;
+  final PlayInfo? play;
   final bool isNotice;
   final bool isEdited;
   final bool unsent;
@@ -548,7 +626,9 @@ class Message {
               hasSticker: sticker != null,
               hasGif: gif != null,
               hasVoice: voice != null,
-              poll: poll);
+              poll: poll,
+              event: event,
+              play: play);
 
   Message withVotes(Map<String, int> value) =>
       _with(text: text, reactions: reactions, isEdited: isEdited, votes: value);
@@ -592,6 +672,8 @@ class Message {
         reactions: reactions,
         poll: poll,
         votes: votes ?? this.votes,
+        event: event,
+        play: play,
         isNotice: isNotice,
         isEdited: isEdited,
         unsent: unsent,

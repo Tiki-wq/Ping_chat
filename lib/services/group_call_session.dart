@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import '../data_saver.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 
-import '../call_config.dart';
+import 'call_media.dart';
 import 'group_call_service.dart';
+import 'relay.dart';
 
 /// One other person in the call, and the connection to them.
 class GroupPeer {
@@ -65,6 +67,9 @@ class GroupCallSession extends ChangeNotifier {
   bool cameraOff = false;
   bool speakerOn = false;
 
+  /// Why you are in a video call without a picture.
+  String? cameraProblem;
+
   rtc.MediaStream? _stream;
   StreamSubscription<Object?>? _callersSub;
   StreamSubscription<Signal>? _signalsSub;
@@ -89,18 +94,18 @@ class GroupCallSession extends ChangeNotifier {
     try {
       await localView.initialize();
       _viewReady = true;
-      final stream = await rtc.navigator.mediaDevices.getUserMedia({
-        'audio': true,
-        // Small pictures, because everyone sends theirs to everyone.
-        'video':
-            video ? {'facingMode': 'user', 'width': 480, 'height': 360} : false,
-      });
+      // Small pictures, because everyone sends theirs to everyone.
+      final media = await CallMedia.open(
+          video: video, camera: DataSaver.instance.groupCamera);
+      final stream = media.stream;
       if (isOver) {
         _stop(stream);
         return;
       }
       _stream = stream;
-      if (video) localView.srcObject = stream;
+      cameraProblem = media.cameraProblem;
+      if (cameraProblem != null) cameraOff = true;
+      if (video && cameraProblem == null) localView.srcObject = stream;
       _changed();
 
       if (isStarting) {
@@ -200,8 +205,8 @@ class GroupCallSession extends ChangeNotifier {
 
   Future<void> _connect(GroupPeer peer) async {
     await peer.view.initialize();
-    final connection =
-        await rtc.createPeerConnection({'iceServers': iceServers});
+    final connection = await rtc
+        .createPeerConnection({'iceServers': await Relay.instance.servers()});
     if (peer._closed) {
       await connection.close();
       return;
@@ -258,6 +263,13 @@ class GroupCallSession extends ChangeNotifier {
           Signal(from: myId, fromJoin: joinId, kind: kind, data: data));
 
   void _offer(GroupPeer peer) => _step(peer, () async {
+        // Without a camera, there must still be room for the other picture.
+        if (video && cameraProblem != null) {
+          await peer._connection!.addTransceiver(
+              kind: rtc.RTCRtpMediaType.RTCRtpMediaTypeVideo,
+              init: rtc.RTCRtpTransceiverInit(
+                  direction: rtc.TransceiverDirection.RecvOnly));
+        }
         final offer = await peer._connection!.createOffer({});
         await peer._connection!.setLocalDescription(offer);
         await _send(peer, 'offer', {'sdp': offer.sdp, 'type': offer.type});
@@ -356,6 +368,7 @@ class GroupCallSession extends ChangeNotifier {
   }
 
   void toggleCamera() {
+    if (cameraProblem != null) return;
     cameraOff = !cameraOff;
     for (final track in _stream?.getVideoTracks() ?? const []) {
       track.enabled = !cameraOff;
