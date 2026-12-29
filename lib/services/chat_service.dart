@@ -29,6 +29,24 @@ abstract class ChatService {
   Future<void> signIn({required String email, required String password});
   Future<void> signOut();
 
+  /// For the sign-up page, so it works before there is an account.
+  Future<bool> isUsernameTaken(String username);
+
+  /// Your email, until you have opened the link in it. Then null.
+  ValueListenable<String?> get unconfirmedEmail;
+
+  /// True if a link was sent since you opened Ping.
+  bool get confirmationSent;
+
+  /// Emails the link that confirms your address.
+  Future<void> sendConfirmation();
+
+  /// Looks whether the link was opened.
+  Future<void> checkEmailConfirmed();
+
+  /// Emails a link to the new address, which takes over once it is opened.
+  Future<void> changeEmail(String email, String password);
+
   /// Emails a link for choosing a new password.
   Future<void> resetPassword(String email);
 

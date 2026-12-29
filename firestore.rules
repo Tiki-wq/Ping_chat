@@ -196,6 +196,9 @@ service cloud.firestore {
 
     // No update rule, so a taken username can never be claimed again.
     match /usernames/{username} {
+      // The sign-up page looks up one name before there is an account. The
+      // whole list can't be read.
+      allow get: if true;
       allow create: if signedIn()
         && username.matches('^[a-z0-9_]{3,20}$')
         && request.resource.data.keys().hasOnly(['uid'])
