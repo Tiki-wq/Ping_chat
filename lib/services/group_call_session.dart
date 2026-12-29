@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../data_saver.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 
@@ -95,7 +96,7 @@ class GroupCallSession extends ChangeNotifier {
       _viewReady = true;
       // Small pictures, because everyone sends theirs to everyone.
       final media = await CallMedia.open(
-          video: video, size: const {'width': 480, 'height': 360});
+          video: video, camera: DataSaver.instance.groupCamera);
       final stream = media.stream;
       if (isOver) {
         _stop(stream);

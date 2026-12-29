@@ -6,6 +6,8 @@ import '../feedback.dart';
 import '../hidden_chats.dart';
 import '../models.dart';
 import 'call_service.dart';
+import 'community_service.dart';
+import 'game_service.dart';
 import 'group_call_service.dart';
 
 /// Everything the screens need from a backend. The app has two versions:
@@ -16,6 +18,11 @@ abstract class ChatService {
   /// Voice and video calls, or null where they are not available.
   CallService? get calls;
   GroupCallService? get groupCalls;
+  GameService get games;
+  CommunityService get communities;
+
+  /// True while there is no connection.
+  ValueListenable<bool> get offline;
 
   /// The signed-in user, or null.
   AppUser? get me;
@@ -39,6 +46,9 @@ abstract class ChatService {
   /// Deletes your account for good. Asks for the password again, so nobody
   /// can do it on a phone you left open.
   Future<void> deleteAccount(String password);
+
+  /// Throws a [ChatException] if this is not your account's password.
+  Future<void> checkPassword(String password);
 
   /// Names of the people you blocked, by user id.
   ValueListenable<Map<String, String>> get blocked;
@@ -88,6 +98,14 @@ abstract class ChatService {
 
   /// Shows a few words above your photo for a day. Empty takes them away.
   Future<void> setNote(String note);
+
+  /// Month and day, such as "07-24". Empty takes it away.
+  Future<void> setBirthday(String birthday);
+
+  /// Messages you kept, newest first. Only you can see them.
+  Stream<List<SavedMessage>> savedMessages();
+  Future<void> saveMessage(Conversation chat, Message message);
+  Future<void> dropSaved(String messageId);
 
   /// Friends you have in common with somebody, by user id.
   Future<List<String>> mutualsWith(String userId);
@@ -192,10 +210,10 @@ abstract class ChatService {
   /// The chats you hid, on all your devices.
   ValueListenable<HiddenChats> get hidden;
   Future<void> setChatHidden(String conversationId, bool hide);
-  Future<void> setHiddenPin(String pin);
 
-  /// Throws a ChatException if this is not your account password.
-  Future<void> checkPassword(String password);
+  /// Keeps it in the list, but asks for the PIN before it opens.
+  Future<void> setChatLocked(String conversationId, bool lock);
+  Future<void> setHiddenPin(String pin);
 
   Future<void> renameGroup(Conversation group, String title);
   Future<void> setGroupPhoto(Conversation group, Uint8List? photo);

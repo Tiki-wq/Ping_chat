@@ -10,6 +10,7 @@ import '../widgets/motion.dart';
 import '../widgets/person_tile.dart';
 import '../widgets/pull_to_refresh.dart';
 import 'people_screen.dart';
+import 'communities_screen.dart';
 import 'profile_screen.dart';
 import 'dart:async';
 
@@ -267,6 +268,45 @@ class _FriendsScreenState extends State<FriendsScreen> {
         if (friends.isRefused)
           _note(colors,
               'Friends are not switched on yet. The new Firestore rules need to be published first.'),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+          child: Pressable(
+            onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(
+                builder: (_) => CommunitiesScreen(service: _service))),
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                    colors: [Color(0xFF17803F), Color(0xFF0B6B73)]),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: const Row(
+                children: [
+                  Icon(CupertinoIcons.person_3_fill,
+                      color: Colors.white, size: 27),
+                  SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Communities',
+                            style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white)),
+                        Text('Your state, your school, your people',
+                            style:
+                                TextStyle(fontSize: 14, color: Colors.white)),
+                      ],
+                    ),
+                  ),
+                  Icon(CupertinoIcons.chevron_right,
+                      color: Colors.white, size: 17),
+                ],
+              ),
+            ),
+          ),
+        ),
         _heading(colors, 'Friend requests',
             incoming.isEmpty ? null : incoming.length),
         if (incoming.isEmpty)

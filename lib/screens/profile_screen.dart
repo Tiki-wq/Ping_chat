@@ -7,6 +7,7 @@ import '../nicknames.dart';
 import '../people.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
+import '../time_format.dart';
 import '../widgets/avatar.dart';
 import '../widgets/banner.dart';
 import '../widgets/emoji_text.dart';
@@ -17,7 +18,6 @@ import '../widgets/note_bubble.dart';
 import '../widgets/safety.dart';
 import 'chat_screen.dart';
 import 'people_screen.dart';
-import 'pin_screen.dart';
 
 /// Where Ping lives on the web. A link with ?add=username opens a profile.
 const _home = 'https://ping-chat.masea.com.ng/';
@@ -58,11 +58,6 @@ Future<void> openChatWith(
   final messenger = ScaffoldMessenger.of(context);
   try {
     final id = await service.openConversation([user]);
-    // Looking somebody up is no way around the PIN of a hidden chat.
-    if (service.hidden.value.ids.contains(id) &&
-        (!context.mounted || !await unlockHidden(context, service))) {
-      return;
-    }
     await navigator.push(CupertinoPageRoute<void>(
         builder: (_) => ChatScreen(service: service, conversationId: id)));
   } catch (_) {
@@ -385,6 +380,13 @@ class ProfileTop extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: NoteBubble(user.noteNow, maxWidth: 280),
+          ),
+        if (user.birthday.length == 5)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: EmojiText(
+                '🎂 ${dayMonth(int.parse(user.birthday.substring(0, 2)), int.parse(user.birthday.substring(3)))}',
+                style: TextStyle(fontSize: 15, color: colors.secondary)),
           ),
         if (user.bio.isNotEmpty)
           Padding(
