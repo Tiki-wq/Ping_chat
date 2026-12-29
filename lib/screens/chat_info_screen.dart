@@ -98,17 +98,13 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
   }
 
   Future<void> _addPeople(Conversation chat) async {
-    var suggested = <AppUser>[];
-    try {
-      final people = await widget.service.suggestedPeople([chat]);
-      suggested = [for (final s in people) s.user];
-    } catch (_) {}
-    if (!mounted) return;
     final people =
         await Navigator.of(context).push(CupertinoPageRoute<List<AppUser>>(
       fullscreenDialog: true,
       builder: (_) => NewChatScreen(
-          service: widget.service, suggested: suggested, addingTo: chat),
+          service: widget.service,
+          suggest: () => widget.service.suggestedPeople([chat]),
+          addingTo: chat),
     ));
     if (people == null || people.isEmpty) return;
     await _change(chat, () => widget.service.addToGroup(chat, people),

@@ -241,8 +241,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final state = WidgetsBinding.instance.lifecycleState;
     if (state != null && state != AppLifecycleState.resumed) return;
     if ((_conversation?.unread[_myId] ?? 0) == 0) return;
-    _run(widget.service.markRead(widget.conversationId), quiet: true);
+    // One at a time, and with a rest after a refusal. A refused change jumps
+    // back, which would otherwise start the next try at once, without end.
+    if (_marking || DateTime.now().isBefore(_markAgainAt)) return;
+    _marking = true;
+    widget.service.markRead(widget.conversationId).then((_) {
+      _marking = false;
+      // Something may have arrived in the meantime.
+      Timer(const Duration(seconds: 1), _markRead);
+    }, onError: (Object _) {
+      _marking = false;
+      _markAgainAt = DateTime.now().add(const Duration(minutes: 1));
+    });
   }
+
+  bool _marking = false;
+  DateTime _markAgainAt = DateTime(0);
 
   Future<void> _run(Future<void> work, {bool quiet = false}) async {
     try {

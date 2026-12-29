@@ -69,7 +69,6 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
   /// Only the first list plays the entrance animation.
   bool _entered = false;
   Map<String, int>? _unread;
-  List<Suggestion> _suggestions = [];
   StreamSubscription<Call>? _callsSub;
 
   StreamSubscription<List<Story>>? _storySub;
@@ -191,8 +190,11 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       _leftAt = DateTime.now();
     } else if (DateTime.now().difference(_leftAt) >
         const Duration(seconds: 30)) {
-      // The connection may have died in the meantime.
-      _reload().ignore();
+      // The connection may have died in the meantime. After a longer time,
+      // stories and profiles may have changed too.
+      final long =
+          DateTime.now().difference(_leftAt) > const Duration(minutes: 15);
+      (long ? _reload() : widget.service.refresh()).ignore();
     }
   }
 
@@ -243,9 +245,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     }
     _watchStories(chats);
     _ringGroupCalls(chats);
-    if (before == null) {
-      _loadSuggestions(chats);
-    } else {
+    if (before != null) {
       final fresh = chats.where((c) =>
           !_hidden.ids.contains(c.id) &&
           !c.mutedBy.contains(_me.id) &&
@@ -457,15 +457,6 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _loadSuggestions(List<Conversation> chats) async {
-    try {
-      final people = await widget.service.suggestedPeople(chats);
-      if (mounted) setState(() => _suggestions = people);
-    } catch (_) {
-      // Suggestions are an extra, so everything works without them.
-    }
-  }
-
   /// Opens the chat of a notification. A call that is still ringing then
   /// shows on top by itself, like any other call.
   void _openTapped() {
@@ -512,7 +503,8 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       fullscreenDialog: true,
       builder: (_) => NewChatScreen(
         service: widget.service,
-        suggested: _suggestions.map((s) => s.user).toList(),
+        // Only read when this page opens, because every person counts.
+        suggest: () => widget.service.suggestedPeople(_chats),
       ),
     ));
     if (id != null && mounted) _open(id);
