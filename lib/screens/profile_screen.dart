@@ -20,7 +20,7 @@ import 'people_screen.dart';
 import 'pin_screen.dart';
 
 /// Where Ping lives on the web. A link with ?add=username opens a profile.
-const _home = 'https://ping-e0ae9.web.app/';
+const _home = 'https://ping-chat.masea.com.ng/';
 
 String profileLink(String username) => '$_home?add=$username';
 
