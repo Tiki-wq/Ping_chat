@@ -2,8 +2,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../ongoing_call.dart';
-import '../call_config.dart';
 import '../services/call_check.dart';
+import '../services/relay.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
 import '../widgets/emoji_text.dart';
@@ -46,12 +46,13 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
     setState(() {
       _testing = false;
       _callTest = works
-          ? 'This network works for calls. Run the test on the other phone '
-              'too.'
+          ? 'This network works for calls, using '
+              '${Relay.instance.isOwn ? 'Ping’s own relay' : 'the free shared relay'}. '
+              'Run the test on the other phone too.'
           : 'Ping can’t reach the call relay from here. Calls on the same '
               'Wi-Fi can still work, but calls between different networks may '
               'not. Try another network. If it fails everywhere, '
-              '${hasOwnRelay ? 'check your relay account.' : 'the free shared relay is probably down.'}';
+              '${Relay.instance.isOwn ? 'Ping’s relay may be down.' : 'the free shared relay is probably down.'}';
     });
   }
 

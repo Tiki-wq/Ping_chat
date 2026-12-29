@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 
-import '../call_config.dart';
 import 'group_call_service.dart';
+import 'relay.dart';
 
 /// One other person in the call, and the connection to them.
 class GroupPeer {
@@ -200,8 +200,8 @@ class GroupCallSession extends ChangeNotifier {
 
   Future<void> _connect(GroupPeer peer) async {
     await peer.view.initialize();
-    final connection =
-        await rtc.createPeerConnection({'iceServers': iceServers});
+    final connection = await rtc
+        .createPeerConnection({'iceServers': await Relay.instance.servers()});
     if (peer._closed) {
       await connection.close();
       return;
