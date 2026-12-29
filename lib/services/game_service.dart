@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../daily_limit.dart';
 import '../games/charades.dart';
 import '../games/debate.dart';
 import '../games/ludo.dart';
@@ -130,10 +131,11 @@ class FirebaseGameService implements GameService {
     try {
       await FirebaseFirestore.instance.runTransaction((t) async {
         refused = null;
-        final doc = await t.get(ref);
+        final doc = await DailyLimit.noting(() => t.get(ref));
         final match = _from(doc.id, doc.data());
-        if (match == null)
+        if (match == null) {
           throw refused = const NotAllowed('This game is gone.');
+        }
         final Match next;
         try {
           next = move(match);
@@ -144,8 +146,10 @@ class FirebaseGameService implements GameService {
         if (!identical(next, match)) t.update(ref, _changing(next));
       }, timeout: const Duration(seconds: 15));
     } catch (_) {
-      throw refused ??
-          const NotAllowed('That did not go through. Check your connection.');
+      if (refused != null) throw refused!;
+      throw NotAllowed(DailyLimit.isReached.value
+          ? DailyLimit.message
+          : 'That did not go through. Check your connection.');
     }
   }
 

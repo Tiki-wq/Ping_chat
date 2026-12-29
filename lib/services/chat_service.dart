@@ -24,6 +24,9 @@ abstract class ChatService {
   /// True while there is no connection.
   ValueListenable<bool> get offline;
 
+  /// Reads one thing from the server, so DailyLimit can note why it fails.
+  Future<void> checkLimit();
+
   /// The signed-in user, or null.
   AppUser? get me;
   Stream<AppUser?> get authChanges;

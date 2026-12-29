@@ -76,6 +76,9 @@ class DemoChatService implements ChatService {
   @override
   final ValueNotifier<bool> offline = ValueNotifier(false);
 
+  @override
+  Future<void> checkLimit() async {}
+
   final List<SavedMessage> _saved = [];
 
   @override
