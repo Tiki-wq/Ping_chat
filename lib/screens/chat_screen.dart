@@ -52,7 +52,7 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
-  static const _pageSize = 40;
+  static const _pageSize = 30;
 
   late final String _myId = widget.service.me!.id;
   final _scroll = ScrollController();
@@ -140,6 +140,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _markOnLeaving();
     _refresh?.cancel();
     VoicePlayer.instance.stop();
     _presenceSub?.cancel();
@@ -167,6 +168,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) _markRead();
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      _markOnLeaving();
+    }
   }
 
   void _watchPresence(Conversation chat) {
@@ -244,6 +249,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     // One at a time, and with a rest after a refusal. A refused change jumps
     // back, which would otherwise start the next try at once, without end.
     if (_marking || DateTime.now().isBefore(_markAgainAt)) return;
+    // In a group, everybody's phone hears that you read something. With ten
+    // people that is a hundred updates for one message, so not every time.
+    final wait = _nextMark.difference(DateTime.now());
+    if ((_conversation?.isGroup ?? false) && wait > Duration.zero) {
+      _markLater ??= Timer(wait, () {
+        _markLater = null;
+        _markRead();
+      });
+      return;
+    }
+    _nextMark = DateTime.now().add(const Duration(seconds: 30));
     _marking = true;
     widget.service.markRead(widget.conversationId).then((_) {
       _marking = false;
@@ -253,6 +269,37 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _marking = false;
       _markAgainAt = DateTime.now().add(const Duration(minutes: 1));
     });
+  }
+
+  /// Leaving the group, so what waited is saved now.
+  void _markOnLeaving() {
+    if (_markLater == null) return;
+    _markLater!.cancel();
+    _markLater = null;
+    if ((_conversation?.unread[_myId] ?? 0) == 0) return;
+    widget.service.markRead(widget.conversationId).ignore();
+  }
+
+  Timer? _markLater;
+  DateTime _nextMark = DateTime(0);
+
+  DateTime _typingAt = DateTime(0);
+
+  void _typing(bool value) {
+    final chat = _conversation;
+    if (chat == null) return;
+    if (chat.isGroup) {
+      // Everybody in the group gets each of these. The dots go away by
+      // themselves after ten seconds, so stopping needs no message.
+      final again = DateTime.now().difference(_typingAt);
+      if (!value ||
+          chat.members.length > 8 ||
+          again < const Duration(seconds: 8)) {
+        return;
+      }
+      _typingAt = DateTime.now();
+    }
+    _run(widget.service.setTyping(widget.conversationId, value), quiet: true);
   }
 
   bool _marking = false;
@@ -692,9 +739,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   Drafts.instance.save(widget.conversationId, text),
               focusNode: _focus,
               onSend: _send,
-              onTyping: (value) => _run(
-                  widget.service.setTyping(widget.conversationId, value),
-                  quiet: true),
+              onTyping: _typing,
               replyName: _replyTo == null ? null : _nameOf(_replyTo!.senderId),
               replyText: _replyTo?.preview,
               onCancelReply: () => setState(() => _replyTo = null),
