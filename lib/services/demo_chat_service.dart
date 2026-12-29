@@ -173,6 +173,8 @@ class DemoChatService implements ChatService {
     required String password,
   }) async {
     _me = AppUser(id: 'me', name: name, username: username);
+    unconfirmedEmail.value = email;
+    confirmationSent = true;
     _notify();
   }
 
@@ -545,6 +547,25 @@ class DemoChatService implements ChatService {
 
   @override
   Future<void> resetPassword(String email) async {}
+
+  @override
+  Future<bool> isUsernameTaken(String username) async =>
+      _people.any((p) => p.username == username);
+
+  @override
+  final ValueNotifier<String?> unconfirmedEmail = ValueNotifier(null);
+
+  @override
+  bool confirmationSent = false;
+
+  @override
+  Future<void> sendConfirmation() async => confirmationSent = true;
+
+  @override
+  Future<void> checkEmailConfirmed() async {}
+
+  @override
+  Future<void> changeEmail(String email, String password) async {}
 
   @override
   Future<void> deleteAccount(String password) => signOut();

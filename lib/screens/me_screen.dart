@@ -12,6 +12,7 @@ import '../services/push.dart';
 import '../sounds.dart';
 import '../theme.dart';
 import '../widgets/add_to_home.dart';
+import '../widgets/confirm_email.dart';
 import '../widgets/menu.dart';
 import '../widgets/person_tile.dart';
 import '../widgets/photo_picker.dart';
@@ -204,27 +205,38 @@ class _MeScreenState extends State<MeScreen> {
                   : null,
             ),
           ),
-          SettingsGroup(title: 'Account', rows: [
-            SettingsRow(
-              icon: CupertinoIcons.lock_fill,
-              color: const Color(0xFF1B8549),
-              label: 'Privacy and account',
-              onTap: () => _push(PrivacyScreen(service: widget.service)),
-            ),
-            SettingsRow(
-              icon: CupertinoIcons.eye_slash_fill,
-              color: const Color(0xFF5A6072),
-              label: 'Hidden chats',
-              onTap: _openHidden,
-            ),
-            SettingsRow(
-              icon: CupertinoIcons.square_arrow_right,
-              color: AppColors.danger,
-              label: 'Sign out',
-              danger: true,
-              onTap: _signOut,
-            ),
-          ]),
+          ValueListenableBuilder(
+            valueListenable: widget.service.unconfirmedEmail,
+            builder: (context, email, _) =>
+                SettingsGroup(title: 'Account', rows: [
+              if (email != null)
+                SettingsRow(
+                  icon: CupertinoIcons.envelope_fill,
+                  color: const Color(0xFFB35900),
+                  label: 'Confirm your email',
+                  onTap: () => confirmEmail(context, widget.service),
+                ),
+              SettingsRow(
+                icon: CupertinoIcons.lock_fill,
+                color: const Color(0xFF1B8549),
+                label: 'Privacy and account',
+                onTap: () => _push(PrivacyScreen(service: widget.service)),
+              ),
+              SettingsRow(
+                icon: CupertinoIcons.eye_slash_fill,
+                color: const Color(0xFF5A6072),
+                label: 'Hidden chats',
+                onTap: _openHidden,
+              ),
+              SettingsRow(
+                icon: CupertinoIcons.square_arrow_right,
+                color: AppColors.danger,
+                label: 'Sign out',
+                danger: true,
+                onTap: _signOut,
+              ),
+            ]),
+          ),
         ],
       ),
     );
