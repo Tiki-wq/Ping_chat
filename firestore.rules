@@ -39,6 +39,11 @@ service cloud.firestore {
       allow read: if signedIn();
       allow delete: if signedIn() && uid() == userId;
 
+      // Your hidden chats. Nobody else can see that you have any.
+      match /private/{privateId} {
+        allow read, write: if signedIn() && uid() == userId;
+      }
+
       match /blocks/{blockedId} {
         allow read, delete: if signedIn() && uid() == userId;
         allow create, update: if signedIn() && uid() == userId
@@ -121,7 +126,7 @@ service cloud.firestore {
 
       // Null is allowed so that a finished call can be watched safely.
       allow get: if signedIn() && (resource == null || inCall(resource.data));
-      allow list: if signedIn() && uid() == resource.data.calleeId;
+      allow list: if inCall(resource.data);
 
       // You can only ring someone you share a one-to-one chat with.
       allow create: if signedIn()
@@ -273,6 +278,7 @@ service cloud.firestore {
           && request.resource.data.text.size() <= 4000
           && request.resource.data.reactions.size() == 0
           && request.resource.data.unsent == false
+          && request.resource.data.get('opened', {}).size() == 0
           && (!('expiresAt' in request.resource.data)
               || request.resource.data.expiresAt is timestamp)
           // GIFs only from GIPHY, so a message can't load any other address.
@@ -295,6 +301,15 @@ service cloud.firestore {
           && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 4000;
 
+        // Mark a view once photo as opened by you. This can't be undone.
+        allow update: if isMember()
+          && resource.data.get('once', false) == true
+          && resource.data.senderId != uid()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['opened'])
+          && request.resource.data.opened.diff(resource.data.get('opened', {}))
+             .affectedKeys().hasOnly([uid()])
+          && request.resource.data.opened[uid()] == true;
+
         // Either change only your own reaction, or unsend your own message.
         allow update: if isMember() && (
           (resource.data.unsent == false
@@ -307,20 +322,31 @@ service cloud.firestore {
             && request.resource.data.text == ''
             && request.resource.data.reactions.size() == 0
             && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['unsent', 'text', 'image', 'sticker', 'gif', 'voice', 'replyText', 'replySenderId', 'reactions']))
+               .hasOnly(['unsent', 'text', 'image', 'sticker', 'gif', 'voice', 'replyText', 'replySenderId', 'reactions', 'once', 'opened']))
         );
 
-        // The sound of a voice message, saved beside it.
+        // The sound of a voice message or a view once photo, saved beside it.
         match /media/{mediaId} {
           function message() {
             return /databases/$(db)/documents/conversations/$(conversationId)/messages/$(messageId);
           }
-          allow read: if isMember();
+          // A view once photo can be loaded until you have opened it.
+          function canLoad(data) {
+            return data.get('once', false) == false
+              || (data.senderId != uid() && !(uid() in data.get('opened', {})));
+          }
+          function everyoneOpened(data) {
+            return data.get('once', false) == true
+              && data.get('opened', {}).size() + 1 >=
+                 get(/databases/$(db)/documents/conversations/$(conversationId)).data.members.size();
+          }
+          allow read: if isMember() && canLoad(get(message()).data);
           allow create: if isMember()
             && getAfter(message()).data.senderId == uid()
             && request.resource.data.keys().hasOnly(['bytes']);
           allow delete: if isMember()
             && (get(message()).data.senderId == uid()
+                || everyoneOpened(getAfter(message()).data)
                 || ('expiresAt' in get(message()).data
                     && get(message()).data.expiresAt < request.time));
         }
