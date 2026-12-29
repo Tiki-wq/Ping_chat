@@ -12,7 +12,7 @@ void main() {
   testWidgets('shows the chat list', (tester) async {
     await tester.pumpWidget(PingApp(service: DemoChatService()));
     await tester.pump();
-    expect(find.text('Chats'), findsOneWidget);
+    expect(find.text('Chats'), findsNWidgets(2)); // The title and the tab.
     expect(find.text('Amina Bello'), findsOneWidget);
     expect(find.text('Project team'), findsOneWidget);
   });

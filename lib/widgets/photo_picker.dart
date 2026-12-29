@@ -64,3 +64,26 @@ Future<PickedPhoto?> pickSmallPhoto(BuildContext context,
   }
   return null;
 }
+
+/// A large photo for behind a chat, or null if none was picked.
+Future<Uint8List?> pickWallpaper(BuildContext context) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    final file = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 1080,
+      maxHeight: 1920,
+      imageQuality: 65,
+    );
+    if (file == null) return null;
+    final bytes = await file.readAsBytes();
+    // Firebase can't save more than 1 MB in one place.
+    if (bytes.length <= 900 * 1024) return bytes;
+    messenger.showSnackBar(const SnackBar(
+        content: Text('That photo is too large. Try a different one.')));
+  } catch (_) {
+    messenger.showSnackBar(
+        const SnackBar(content: Text('Could not open that photo.')));
+  }
+  return null;
+}

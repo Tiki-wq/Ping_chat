@@ -3,8 +3,12 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
 
+import '../hidden_chats.dart';
 import '../models.dart';
+import '../nicknames.dart';
 import '../people.dart';
+import '../truth_or_dare.dart';
+import '../wallpapers.dart';
 import 'call_service.dart';
 import 'chat_service.dart';
 import 'group_call_service.dart';
@@ -13,6 +17,7 @@ import 'group_call_service.dart';
 class DemoChatService implements ChatService {
   DemoChatService() {
     People.instance.start(loadUser, loadGroupPhoto);
+    Wallpapers.instance.start(loadWallpaper);
     _seed();
   }
 
@@ -56,6 +61,26 @@ class DemoChatService implements ChatService {
 
   @override
   GroupCallService? get groupCalls => null;
+
+  @override
+  Stream<List<CallRecord>> callHistory() {
+    CallRecord call(String chat, int minutes, String status,
+            {bool mine = false, bool video = false}) =>
+        CallRecord(
+            id: '$chat$minutes',
+            conversationId: chat,
+            isMine: mine,
+            video: video,
+            status: status,
+            at: DateTime.now().subtract(Duration(minutes: minutes)));
+    return Stream.value([
+      call('amina_me', 25, 'missed', video: true),
+      call('amina_me', 190, 'ended', mine: true),
+      call('me_yusuf', 1510, 'ended'),
+      call('me_yusuf', 3100, 'missed', mine: true),
+      call('amina_me', 4500, 'declined', mine: true, video: true),
+    ]);
+  }
 
   @override
   AppUser? get me => _me;
@@ -273,7 +298,9 @@ class DemoChatService implements ChatService {
       id: 'm${_nextId++}',
       senderId: 'me',
       text: draft.text,
-      image: draft.image,
+      image: draft.isOnce ? null : draft.image,
+      isOnce: draft.isOnce,
+      game: draft.game,
       sticker: draft.sticker,
       gif: draft.gif,
       voice: draft.voice?.note,
@@ -284,6 +311,23 @@ class DemoChatService implements ChatService {
       replySenderId: draft.replyTo?.senderId,
     );
     if (draft.voice != null) _sounds[message.id] = draft.voice!.sound;
+    if (draft.isOnce) {
+      // The other person sends it straight back, so both sides can be tried.
+      _photos[message.id] = draft.image!;
+      final back = 'm${_nextId++}';
+      _photos[back] = draft.image!;
+      Timer(const Duration(milliseconds: 1600), () {
+        _replace(id, message.id,
+            (m) => m.withOpened(conversation.othersThan('me').first));
+        _add(
+            id,
+            Message(
+                id: back,
+                senderId: conversation.othersThan('me').first,
+                sentAt: DateTime.now(),
+                isOnce: true));
+      });
+    }
     _add(id, message);
     if (draft.isNotice) return;
 
@@ -299,6 +343,28 @@ class DemoChatService implements ChatService {
       _notify();
     });
     Timer(const Duration(milliseconds: 2800), () {
+      if (draft.game?.step == GameStep.ask) {
+        _add(
+            id,
+            Message(
+                id: 'm${_nextId++}',
+                senderId: other,
+                text: nextQuestion(GameStep.dare, const {}),
+                game: GameCard(GameStep.dare, answers: message.id),
+                sentAt: DateTime.now()));
+        return;
+      }
+      if (draft.replyTo?.game != null) {
+        _add(
+            id,
+            Message(
+                id: 'm${_nextId++}',
+                senderId: other,
+                text: 'Truth or dare?',
+                game: const GameCard(GameStep.ask),
+                sentAt: DateTime.now()));
+        return;
+      }
       _add(
         id,
         Message(
@@ -356,6 +422,60 @@ class DemoChatService implements ChatService {
     _conversations[id] = f(_conversations[id]!);
     _notify();
   }
+
+  @override
+  Future<void> setNickname(String userId, String name) async {
+    final now = {...Nicknames.instance.value}..remove(userId);
+    if (name.isNotEmpty) now[userId] = name;
+    Nicknames.instance.value = now;
+  }
+
+  @override
+  Future<Uint8List?> loadWallpaper(String conversationId) async =>
+      _photos['wall $conversationId'];
+
+  @override
+  Future<void> setWallpaper(String conversationId, Uint8List? photo) async {
+    if (photo == null) {
+      _photos.remove('wall $conversationId');
+    } else {
+      _photos['wall $conversationId'] = photo;
+    }
+    Wallpapers.instance.put(conversationId, photo);
+  }
+
+  @override
+  Future<Uint8List> openOnce(Conversation conversation, Message message) async {
+    final photo = _photos.remove(message.id)!;
+    _replace(conversation.id, message.id, (m) => m.withOpened('me'));
+    return photo;
+  }
+
+  @override
+  final ValueNotifier<HiddenChats> hidden = ValueNotifier(const HiddenChats());
+
+  @override
+  Future<void> setChatHidden(String conversationId, bool hide) async {
+    final now = hidden.value;
+    hidden.value = HiddenChats(
+        ids: hide
+            ? {...now.ids, conversationId}
+            : ({...now.ids}..remove(conversationId)),
+        salt: now.salt,
+        pinHash: now.pinHash);
+  }
+
+  @override
+  Future<void> setHiddenPin(String pin) async {
+    final salt = HiddenChats.newSalt();
+    hidden.value = HiddenChats(
+        ids: hidden.value.ids,
+        salt: salt,
+        pinHash: HiddenChats.hashPin(pin, salt));
+  }
+
+  @override
+  Future<void> checkPassword(String password) async {}
 
   @override
   Future<void> setTheme(String conversationId, String themeId) async =>

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import 'theme.dart';
@@ -43,13 +45,34 @@ class ChatTheme {
 
 /// The soft gradient and pattern behind the messages.
 class ChatWallpaper extends StatelessWidget {
-  const ChatWallpaper({super.key, required this.theme, required this.child});
+  const ChatWallpaper(
+      {super.key, required this.theme, required this.child, this.photo});
 
   final ChatTheme theme;
+
+  /// Your own photo, which is shown in place of the pattern.
+  final Uint8List? photo;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
+    final photo = this.photo;
+    if (photo != null) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          Image.memory(photo,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              excludeFromSemantics: true,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+          // Dimmed a little at night.
+          if (Theme.of(context).brightness == Brightness.dark)
+            const ColoredBox(color: Color(0x59000000)),
+          child,
+        ],
+      );
+    }
     final wall = theme.wall;
     if (wall == null) return child;
     return CustomPaint(

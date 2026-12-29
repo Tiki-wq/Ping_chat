@@ -6,23 +6,29 @@ import 'package:flutter/material.dart';
 
 import '../chat_themes.dart';
 import '../models.dart';
-import '../services/call_session.dart';
+import '../nicknames.dart';
 import '../services/chat_service.dart';
+import '../services/screen_watch.dart';
 import '../sounds.dart';
 import '../theme.dart';
+import '../truth_or_dare.dart';
+import '../wallpapers.dart';
 import '../time_format.dart';
 import '../voice_player.dart';
 import '../widgets/avatar.dart';
 import '../widgets/composer.dart';
+import '../widgets/emoji_text.dart';
+import '../widgets/game_bubble.dart';
 import '../widgets/message_actions.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/pop_in.dart';
 import '../widgets/safety.dart';
 import '../widgets/swipe_to_reply.dart';
 import '../widgets/typing_dots.dart';
-import 'call_screen.dart';
 import 'chat_info_screen.dart';
 import 'group_call_screen.dart';
+import 'once_viewer.dart';
+import 'place_call.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -55,6 +61,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Message? _editing;
 
   StreamSubscription<Presence?>? _presenceSub;
+  StreamSubscription<void>? _shotsSub;
+
+  /// A photo from this chat covers the screen.
+  bool _viewingPhoto = false;
+  bool _viewingOnce = false;
   Presence? _presence;
 
   /// When each new message arrived here, so only those play the animation.
@@ -68,6 +79,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_loadOlder);
     widget.service.blocked.addListener(_redraw);
+    Nicknames.instance.addListener(_redraw);
+    Wallpapers.instance.addListener(_redraw);
     _conversationSub = widget.service
         .conversation(widget.conversationId)
         .listen((conversation) {
@@ -76,6 +89,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _markRead();
     }, onError: _onError);
     _listenToMessages();
+    _shotsSub = ScreenWatch.instance.shots
+        .listen((_) => _screenshot(), onError: (Object _) {});
     // Hides typing dots that got too old, a call that is over, and messages
     // whose time is up.
     _refresh = Timer.periodic(const Duration(seconds: 3), (_) {
@@ -97,7 +112,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _refresh?.cancel();
     VoicePlayer.instance.stop();
     _presenceSub?.cancel();
+    _shotsSub?.cancel();
     widget.service.blocked.removeListener(_redraw);
+    Nicknames.instance.removeListener(_redraw);
+    Wallpapers.instance.removeListener(_redraw);
     _conversationSub?.cancel();
     _messagesSub?.cancel();
     _scroll.dispose();
@@ -123,14 +141,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     });
   }
 
-  String? get _seen {
-    final presence = _presence;
-    if (presence == null) return null;
-    if (presence.isOnline) return 'Online';
-    final day = dayLabel(presence.at);
-    return 'Last seen ${day == 'Today' ? 'today' : day == 'Yesterday' ? 'yesterday' : day} '
-        'at ${clock(presence.at)}';
-  }
+  String? get _seen => _presence == null ? null : seenText(_presence!);
 
   void _onError(Object error) {
     if (mounted) setState(() => _failed = true);
@@ -213,6 +224,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           sticker: draft.sticker,
           gif: draft.gif,
           voice: draft.voice,
+          isOnce: draft.isOnce,
+          game: draft.game,
           replyTo: _replyTo,
         )));
     setState(() => _replyTo = null);
@@ -232,36 +245,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       openGroupCall(context, widget.service, conversation, video: video);
       return;
     }
-    calls.busy = true;
     _focus.unfocus();
-    final session = CallSession.outgoing(
-      calls: calls,
-      video: video,
-      conversationId: conversation.id,
-      calleeId: conversation.othersThan(_myId).first,
-    );
-    Navigator.of(context).push(CupertinoPageRoute<void>(
-      fullscreenDialog: true,
-      builder: (_) => CallScreen(
-        calls: calls,
-        session: session,
-        name: conversation.titleFor(_myId),
-        userId: conversation.othersThan(_myId).first,
-        onFinished: (call) {
-          if (!call.wasPlaced) return;
-          // Leave a note in the chat, which also shows a missed call.
-          final kind = video ? 'video' : 'voice';
-          final length = call.length;
-          _run(widget.service.sendMessage(
-              conversation,
-              Draft(
-                  text: length == null
-                      ? '📞 Missed $kind call'
-                      : '📞 ${video ? 'Video' : 'Voice'} call, '
-                          '${callLength(length)}')));
-        },
-      ),
-    ));
+    placeCall(context, widget.service, conversation, video: video);
   }
 
   /// The menu takes the focus back while it closes, so wait for that.
@@ -287,14 +272,79 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _focusSoon();
   }
 
-  String _nameOf(String userId) => userId == _myId
-      ? 'You'
-      : _conversation?.nameOf(userId).split(' ').first ?? '';
+  Uint8List? get _wallpaper => Wallpapers.instance.find(widget.conversationId);
 
-  void _showActions(Message message, bool isLatest) {
+  /// Small grey text gets a background when it stands on a photo.
+  Widget _onWall(AppColors colors, Widget text) => _wallpaper == null
+      ? text
+      : Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+          decoration: BoxDecoration(
+            color: colors.background.withAlpha(220),
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: text,
+        );
+
+  /// Answers a "Truth or dare?" card with a random question.
+  void _pick(Message card, GameStep step) {
+    final used = {
+      for (final m in _messages ?? const <Message>[])
+        if (m.game != null) m.text,
+    };
+    _send(Draft(
+        text: nextQuestion(step, used),
+        game: GameCard(step, answers: card.id)));
+  }
+
+  GameActions _gameActions(List<Message> messages, Message message) {
+    final card = message.game;
+    if (card == null) return const GameActions();
+    final isMine = message.senderId == _myId;
+    if (card.step == GameStep.ask) {
+      final picks = {
+        for (final m in messages)
+          if (m.game?.answers == message.id) m.senderId: m.game!.name,
+      };
+      if (!isMine && !picks.containsKey(_myId)) {
+        return GameActions(
+          status: '${_nameOf(message.senderId)} is asking. Pick one.',
+          onPick: (step) => _pick(message, step),
+        );
+      }
+      return GameActions(
+        status: picks.isEmpty
+            ? 'Waiting for ${_conversation!.isGroup ? 'someone' : _nameOf(_conversation!.othersThan(_myId).first)} to pick…'
+            : [
+                for (final p in picks.entries)
+                  '${_nameOf(p.key)} picked ${p.value.toLowerCase()}.'
+              ].join('\n'),
+      );
+    }
+    // Only the newest card has buttons, so old rounds stay tidy.
+    final newest = messages.firstWhere((m) => m.game != null && !m.unsent);
+    if (!isMine || newest.id != message.id) return const GameActions();
+    final others = _conversation!.othersThan(_myId);
+    return GameActions(
+      onAnswer: () => _reply(message),
+      askBack: _conversation!.isGroup || others.isEmpty
+          ? 'Ask the group next'
+          : 'Ask ${_nameOf(others.first)} next',
+      onAskBack: () => _send(
+          const Draft(text: 'Truth or dare?', game: GameCard(GameStep.ask))),
+    );
+  }
+
+  String _nameOf(String userId) =>
+      userId == _myId ? 'You' : _conversation?.shortNameOf(userId) ?? '';
+
+  void _showActions(Message message, bool isLatest,
+      {required Rect place, required Widget bubble}) {
     showMessageActions(
       context,
       message: message,
+      place: place,
+      bubble: bubble,
       myId: _myId,
       onReply: () => _reply(message),
       onReact: (emoji) =>
@@ -319,8 +369,48 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
-  void _viewImage(Uint8List bytes) {
-    Navigator.of(context).push(CupertinoPageRoute<void>(
+  /// Tells everyone in the chat about a screenshot of it.
+  void _screenshot() {
+    final chat = _conversation;
+    final onTop = ModalRoute.of(context)?.isCurrent ?? false;
+    if (chat == null || !(onTop || _viewingPhoto || _viewingOnce)) return;
+    _run(
+        widget.service.sendMessage(
+            chat,
+            Draft.notice(_viewingOnce
+                ? 'tried to screenshot a view once photo'
+                : 'took a screenshot of this chat')),
+        quiet: true);
+  }
+
+  bool _openingOnce = false;
+
+  Future<void> _openOnce(Message message) async {
+    if (_openingOnce) return;
+    _openingOnce = true;
+    try {
+      final photo = await widget.service.openOnce(_conversation!, message);
+      if (!mounted) return;
+      _viewingOnce = true;
+      await Navigator.of(context).push(CupertinoPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => OnceViewer(photo: photo),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(e is ChatException
+              ? e.message
+              : 'Could not open the photo. Please try again.')));
+    } finally {
+      _viewingOnce = false;
+      _openingOnce = false;
+    }
+  }
+
+  Future<void> _viewImage(Uint8List bytes) async {
+    _viewingPhoto = true;
+    await Navigator.of(context).push(CupertinoPageRoute<void>(
       fullscreenDialog: true,
       builder: (page) => Scaffold(
         backgroundColor: Colors.black,
@@ -333,6 +423,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ),
       ),
     ));
+    _viewingPhoto = false;
   }
 
   @override
@@ -433,6 +524,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           Expanded(
             child: ChatWallpaper(
               theme: ChatTheme.byId(conversation?.themeId ?? ''),
+              photo: _wallpaper,
               child: _body(colors),
             ),
           ),
@@ -542,8 +634,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     if (messages.isEmpty) {
       return Center(
-        child: Text('Say hello 👋',
-            style: TextStyle(color: colors.secondary, fontSize: 16)),
+        child: _onWall(
+            colors,
+            EmojiText('Say hello 👋',
+                style: TextStyle(color: colors.secondary, fontSize: 16))),
       );
     }
     final lastMine =
@@ -566,6 +660,45 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
+  Widget _bubble(List<Message> messages, int i,
+      {required bool isMine, required bool showTail}) {
+    final message = messages[i];
+    MessageBubble bubble({VoidCallback? onHold}) => MessageBubble(
+          message: message,
+          isMine: isMine,
+          showTail: showTail,
+          theme: ChatTheme.byId(_conversation!.themeId),
+          loadVoice: () =>
+              widget.service.loadVoice(widget.conversationId, message),
+          replyName: message.replySenderId == null
+              ? null
+              : _nameOf(message.replySenderId!),
+          isGroup: _conversation!.isGroup,
+          game: _gameActions(messages, message),
+          openedByMe: message.openedBy.contains(_myId),
+          onOpenOnce:
+              !message.isOnce || isMine || message.openedBy.contains(_myId)
+                  ? null
+                  : () => _openOnce(message),
+          onLongPress: onHold,
+          onImageTap:
+              message.image == null ? null : () => _viewImage(message.image!),
+        );
+    // The context of the bubble itself, to know where it is on the screen.
+    return Builder(
+      builder: (context) => bubble(
+        onHold: message.unsent
+            ? null
+            : () {
+                final box = context.findRenderObject()! as RenderBox;
+                _showActions(message, i == 0,
+                    place: box.localToGlobal(Offset.zero) & box.size,
+                    bubble: bubble());
+              },
+      ),
+    );
+  }
+
   bool _farApart(Message newer, Message older) =>
       newer.sentAt.difference(older.sentAt) > const Duration(hours: 1);
 
@@ -581,9 +714,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (message.isNotice) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 8),
-        child: Text('${_nameOf(message.senderId)} ${message.text}',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, color: colors.secondary)),
+        child: Center(
+          child: _onWall(
+              colors,
+              Text('${_nameOf(message.senderId)} ${message.text}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: colors.secondary))),
+        ),
       );
     }
     final startsRun =
@@ -602,20 +739,29 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (showTime)
           Padding(
             padding: const EdgeInsets.only(top: 14, bottom: 8),
-            child: Text(
-              '${dayLabel(message.sentAt)} ${clock(message.sentAt)}',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: colors.secondary),
+            child: Center(
+              child: _onWall(
+                colors,
+                Text(
+                  '${dayLabel(message.sentAt)} ${clock(message.sentAt)}',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: colors.secondary),
+                ),
+              ),
             ),
           ),
         if (isGroup && !isMine && startsRun)
           Padding(
             padding: const EdgeInsets.fromLTRB(60, 6, 16, 2),
-            child: Text(_conversation!.nameOf(message.senderId),
-                style: TextStyle(fontSize: 12, color: colors.secondary)),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: _onWall(
+                  colors,
+                  Text(_conversation!.nameOf(message.senderId),
+                      style: TextStyle(fontSize: 12, color: colors.secondary))),
+            ),
           ),
         SwipeToReply(
           onReply: message.unsent ? null : () => _reply(message),
@@ -643,23 +789,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     animate: isNew,
                     alignment:
                         isMine ? Alignment.bottomRight : Alignment.bottomLeft,
-                    child: MessageBubble(
-                      message: message,
-                      isMine: isMine,
-                      showTail: endsRun,
-                      theme: ChatTheme.byId(_conversation!.themeId),
-                      loadVoice: () => widget.service
-                          .loadVoice(widget.conversationId, message),
-                      replyName: message.replySenderId == null
-                          ? null
-                          : _nameOf(message.replySenderId!),
-                      onLongPress: message.unsent
-                          ? null
-                          : () => _showActions(message, i == 0),
-                      onImageTap: message.image == null
-                          ? null
-                          : () => _viewImage(message.image!),
-                    ),
+                    child:
+                        _bubble(messages, i, isMine: isMine, showTail: endsRun),
                   ),
                 ),
               ],
@@ -669,13 +800,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (showStatus && !message.unsent)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 18, 6),
-            child: Text(
-              _status(message),
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: colors.secondary),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: _onWall(
+                colors,
+                Text(
+                  _status(message),
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: colors.secondary),
+                ),
+              ),
             ),
           ),
       ],

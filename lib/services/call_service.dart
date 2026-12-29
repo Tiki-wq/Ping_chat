@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models.dart';
@@ -32,7 +34,10 @@ class Call {
 /// Passes the messages two devices need to set up a call. The sound and video
 /// never go through Firestore: they travel between the devices.
 class CallService {
-  CallService(this.me);
+  CallService(this.me, {this.onPlaced});
+
+  /// Tells the phone of the other person that it should ring.
+  final void Function(String callId)? onPlaced;
 
   /// Kept up to date, because a call is refused if the name is an old one.
   AppUser me;
@@ -78,6 +83,46 @@ class CallService {
     }
   }
 
+  /// Calls are found by month, which needs no extra index in Firebase.
+  static String _month(DateTime t) =>
+      '${t.year}-${t.month.toString().padLeft(2, '0')}';
+
+  /// Calls you made and got, newest first.
+  Stream<List<CallRecord>> history() => Stream.multi((out) {
+        final now = DateTime.now().toUtc();
+        final months = [
+          _month(now),
+          _month(DateTime.utc(now.year, now.month - 1)),
+        ];
+        final found = <bool, List<CallRecord>>{};
+        StreamSubscription<void> follow({required bool mine}) => _calls
+                .where(mine ? 'callerId' : 'calleeId', isEqualTo: me.id)
+                .where('month', whereIn: months)
+                .snapshots()
+                .listen((snapshot) {
+              found[mine] = [
+                for (final doc in snapshot.docs)
+                  _recordFrom(doc.id, doc.data(), mine: mine),
+              ];
+              if (found.length < 2) return;
+              out.add([...found[true]!, ...found[false]!]
+                ..sort((a, b) => b.at.compareTo(a.at)));
+            }, onError: out.addError);
+        final subs = [follow(mine: true), follow(mine: false)];
+        out.onCancel = () => Future.wait([for (final s in subs) s.cancel()]);
+      });
+
+  CallRecord _recordFrom(String id, Map<String, dynamic> d,
+          {required bool mine}) =>
+      CallRecord(
+        id: id,
+        conversationId: d['conversationId'] as String? ?? '',
+        isMine: mine,
+        video: d['video'] as bool? ?? false,
+        status: d['status'] as String? ?? 'ended',
+        at: (d['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      );
+
   Stream<Call?> watch(String callId) =>
       _calls.doc(callId).snapshots().map(_callFrom);
 
@@ -95,9 +140,11 @@ class CallService {
       'conversationId': conversationId,
       'video': video,
       'status': 'ringing',
+      'month': _month(DateTime.now().toUtc()),
       'offer': offer,
       'createdAt': FieldValue.serverTimestamp(),
     });
+    onPlaced?.call(ref.id);
     return ref.id;
   }
 

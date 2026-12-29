@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart'
     show RTCVideoRenderer, RTCVideoView, RTCVideoViewObjectFit;
 
+import '../nicknames.dart';
 import '../models.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
@@ -245,7 +246,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           userId: peer.id,
           name: widget.nameOf(peer.id),
           label: peer.connected
-              ? widget.nameOf(peer.id).split(' ').first
+              ? shortName(peer.id, widget.nameOf(peer.id))
               : 'Connecting…',
           view: peer.connected ? peer.view : null,
           showVideo: _call.video && peer.connected && !peer.cameraOff,

@@ -9,6 +9,7 @@ import '../models.dart';
 import '../services/mic_error.dart';
 import '../services/voice_recorder.dart';
 import '../theme.dart';
+import '../truth_or_dare.dart';
 import '../voice_player.dart';
 import 'sticker_sheet.dart';
 import 'voice_bubble.dart';
@@ -52,6 +53,7 @@ class _ComposerState extends State<Composer> {
 
   final _text = TextEditingController();
   Uint8List? _image;
+  bool _once = false;
   Timer? _idle;
   DateTime? _typingSentAt;
 
@@ -125,8 +127,8 @@ class _ComposerState extends State<Composer> {
     }
   }
 
-  Future<void> _choosePhoto() async {
-    final source = await showCupertinoModalPopup<ImageSource>(
+  Future<void> _add() async {
+    final choice = await showCupertinoModalPopup<Object>(
       context: context,
       builder: (sheet) => CupertinoActionSheet(
         actions: [
@@ -138,6 +140,10 @@ class _ComposerState extends State<Composer> {
             onPressed: () => Navigator.pop(sheet, ImageSource.gallery),
             child: const Text('Choose from library'),
           ),
+          CupertinoActionSheetAction(
+            onPressed: () => Navigator.pop(sheet, GameStep.ask),
+            child: const Text('Play truth or dare'),
+          ),
         ],
         cancelButton: CupertinoActionSheetAction(
           onPressed: () => Navigator.pop(sheet),
@@ -145,20 +151,27 @@ class _ComposerState extends State<Composer> {
         ),
       ),
     );
-    if (source != null && mounted) await _pick(source);
+    if (!mounted) return;
+    if (choice is ImageSource) await _pick(choice);
+    if (choice == GameStep.ask) {
+      widget.onSend(
+          const Draft(text: 'Truth or dare?', game: GameCard(GameStep.ask)));
+    }
   }
 
   void _send() {
     if (!_canSend) return;
     final text = _text.text.trim();
     final image = _image;
+    final once = _once && image != null;
     _idle?.cancel();
     _typingSentAt = null; // Sending a message also clears the typing state.
     setState(() {
       _text.clear();
       _image = null;
+      _once = false;
     });
-    widget.onSend(Draft(text: text, image: image));
+    widget.onSend(Draft(text: text, image: image, isOnce: once));
   }
 
   Future<void> _sticker() async {
@@ -270,10 +283,10 @@ class _ComposerState extends State<Composer> {
               children: [
                 if (_voice == _Voice.off && widget.editing == null)
                   IconButton(
-                    tooltip: 'Add a photo',
-                    onPressed: _choosePhoto,
-                    icon: Icon(CupertinoIcons.camera_fill,
-                        color: colors.secondary),
+                    tooltip: 'Photos and games',
+                    onPressed: _add,
+                    icon: Icon(CupertinoIcons.plus_circle_fill,
+                        size: 29, color: colors.secondary),
                   ),
                 Expanded(
                   child: _voice != _Voice.off
@@ -286,7 +299,7 @@ class _ComposerState extends State<Composer> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (_image != null) _photoPreview(),
+                              if (_image != null) _photoPreview(colors),
                               Row(
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
@@ -475,23 +488,64 @@ class _ComposerState extends State<Composer> {
     );
   }
 
-  Widget _photoPreview() {
+  Widget _photoPreview(AppColors colors) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-      child: Stack(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: Image.memory(_image!,
-                width: 120, height: 120, fit: BoxFit.cover),
+          Stack(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Image.memory(_image!,
+                    width: 120, height: 120, fit: BoxFit.cover),
+              ),
+              Positioned(
+                top: 4,
+                right: 4,
+                child: GestureDetector(
+                  onTap: () => setState(() {
+                    _image = null;
+                    _once = false;
+                  }),
+                  child: const Icon(CupertinoIcons.xmark_circle_fill,
+                      color: Colors.white, size: 26, semanticLabel: 'Remove'),
+                ),
+              ),
+            ],
           ),
-          Positioned(
-            top: 4,
-            right: 4,
-            child: GestureDetector(
-              onTap: () => setState(() => _image = null),
-              child: const Icon(CupertinoIcons.xmark_circle_fill,
-                  color: Colors.white, size: 26, semanticLabel: 'Remove'),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Semantics(
+              button: true,
+              toggled: _once,
+              child: GestureDetector(
+                onTap: () => setState(() => _once = !_once),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  decoration: BoxDecoration(
+                    color: _once ? AppColors.accent : colors.background,
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.looks_one_outlined,
+                          size: 21, color: _once ? Colors.white : colors.text),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text('View once',
+                            style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: _once ? Colors.white : colors.text)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
         ],

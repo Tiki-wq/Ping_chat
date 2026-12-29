@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import '../nicknames.dart';
 import '../seen_stories.dart';
 import '../theme.dart';
 import 'avatar.dart';
@@ -70,7 +71,7 @@ class StoryRow extends StatelessWidget {
                 colors,
                 id: entry.key,
                 name: nameOf(entry.key),
-                label: nameOf(entry.key).split(' ').first,
+                label: shortName(entry.key, nameOf(entry.key)),
                 ring: _isNew(entry.value) ? AppColors.accent : colors.divider,
                 onTap: () => onOpen(entry.key, entry.value),
               ),
