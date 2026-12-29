@@ -9,6 +9,7 @@ import { encrypt, fromB64, newVapid, sign } from './push.js';
 //   POST /subscribe    {endpoint, keys}   this device wants notifications
 //   POST /unsubscribe  {endpoint}
 //   POST /notify       {chat, message} or {call}
+//   POST /relay                        a login for the call relay
 
 const MAX_DEVICES = 10;
 
@@ -35,6 +36,36 @@ export class Box extends DurableObject {
   async remove(endpoints) {
     const devices = (await this.ctx.storage.get('devices')) ?? [];
     await this.ctx.storage.put('devices', devices.filter((d) => !endpoints.includes(d.endpoint)));
+  }
+
+  /** A login for the call relay. The same one is given for half a day. */
+  async relay(me) {
+    const kept = await this.ctx.storage.get('relay');
+    if (kept && kept.key === this.env.RELAY_ID && kept.until > Date.now()) return kept.answer;
+    const response = await fetch(`${this.env.RELAY_API ?? 'https://rtc.live.cloudflare.com'}` +
+      `/v1/turn/keys/${this.env.RELAY_ID}/credentials/generate-ice-servers`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${this.env.RELAY_KEY}`,
+        'content-type': 'application/json',
+      },
+      // Longer than it is given out, so it never ends during a call.
+      body: JSON.stringify({ ttl: 24 * 3600, customIdentifier: me.slice(0, 64) }),
+    });
+    if (!response.ok) {
+      console.log('relay refused', response.status, await response.text());
+      return null;
+    }
+    const { iceServers } = await response.json();
+    const servers = [iceServers].flat().map((server) => ({
+      ...server,
+      // Browsers never open port 53, and only wait for it.
+      urls: [server.urls].flat().filter((url) => !/:53(\?|$)/.test(url)),
+    })).filter((server) => server.urls.length);
+    const until = Date.now() + 12 * 3600e3;
+    const answer = { iceServers: servers, until };
+    await this.ctx.storage.put('relay', { key: this.env.RELAY_ID, until, answer });
+    return answer;
   }
 
   /** True the first time only, so nothing is announced twice. */
@@ -145,12 +176,23 @@ async function read(path, token, env, only = []) {
 
 const isId = (value) => typeof value === 'string' && /^[\w-]{1,200}$/.test(value);
 
+const PLAYS = {
+  whot: '🃏 Whot',
+  ludo: '🎲 Ludo',
+  trivia: '🇳🇬 Naija trivia',
+  song: '🎧 Guess the song',
+  charades: '🎭 Pidgin charades',
+  debate: '🍛 Jollof debate',
+};
+
 function describe(m) {
   if (m.expiresAt) return 'Disappearing message';
   if (m.game) {
     if (m.game.step === 'ask') return 'Truth or dare?';
     return `${m.game.step === 'dare' ? 'Dare' : 'Truth'}: ${m.text}`;
   }
+  if (m.play) return PLAYS[m.play.kind] ?? '🎮 A game';
+  if (m.event) return `📅 ${m.event.title}`;
   if (m.poll) return `Poll: ${m.poll.question}`;
   if (m.text) return m.text;
   if (m.once) return 'View once photo';
@@ -181,7 +223,7 @@ async function notify(body, me, token, env) {
       // Not the picture, which can be large.
       read(`conversations/${body.chat}/messages/${body.message}`, token, env,
         ['senderId', 'text', 'sentAt', 'once', 'sticker', 'gif.url', 'voice.ms', 'game',
-          'notice', 'unsent', 'expiresAt']),
+          'notice', 'unsent', 'expiresAt', 'poll.question', 'event.title', 'play.kind']),
     ]);
     if (sent.senderId !== me || sent.unsent || Date.now() - sent.sentAt > 10 * 60e3) {
       throw new Refused(403, 'Nothing to announce.');
@@ -234,6 +276,12 @@ async function answer(request, env) {
     case '/unsubscribe':
       await box(me).remove([body.endpoint]);
       return { ok: true };
+    case '/relay': {
+      if (!env.RELAY_ID || !env.RELAY_KEY) throw new Refused(503, 'No relay is set up.');
+      const login = await box(me).relay(me);
+      if (!login) throw new Refused(502, 'The relay refused.');
+      return login;
+    }
     case '/notify':
       return { devices: await notify(body, me, token, env) };
   }

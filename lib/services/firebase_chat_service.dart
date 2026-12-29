@@ -6,7 +6,10 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier, setEquals;
 
+import '../feedback.dart';
 import '../hidden_chats.dart';
+import '../games/match.dart';
+import '../daily_limit.dart';
 import '../models.dart';
 import '../nicknames.dart';
 import '../people.dart';
@@ -15,9 +18,14 @@ import '../wallpapers.dart';
 import 'announce.dart';
 import 'call_service.dart';
 import 'chat_service.dart';
+import 'community_service.dart';
+import 'game_service.dart';
 import 'group_call_service.dart';
+import 'kept_streams.dart';
 import 'live_streams.dart';
 import 'push.dart';
+import 'relay.dart';
+import 'shared_list.dart';
 
 /// Data layout in Firestore:
 ///   users/{uid}                          name, username
@@ -72,12 +80,73 @@ class FirebaseChatService implements ChatService {
   }
 
   @override
+  CommunityService get communities => FirebaseCommunityService(_me!, _live);
+
+  GameService? _games;
+
+  @override
+  GameService get games => _games ??= FirebaseGameService(_uid, _live);
+
+  @override
+  final ValueNotifier<bool> offline = ValueNotifier(false);
+
+  @override
+  Future<void> checkLimit() => _db.runTransaction(
+      // Only a transaction is told the reason. Other reads just wait.
+      (t) => DailyLimit.noting(() => t.get(_db.collection('users').doc(_uid))),
+      timeout: const Duration(seconds: 15),
+      maxAttempts: 1);
+
+  CollectionReference<Map<String, dynamic>> get _saved =>
+      _db.collection('users').doc(_uid).collection('saved');
+
+  @override
+  Stream<List<SavedMessage>> savedMessages() => _live
+      .follow(
+          () => _saved.orderBy('at', descending: true).limit(200).snapshots())
+      .map((s) => [
+            for (final d in s.docs)
+              _orNull(() => SavedMessage(
+                    id: d.id,
+                    conversationId: d.data()['conversationId'] as String,
+                    from: d.data()['from'] as String,
+                    chat: d.data()['chat'] as String,
+                    text: d.data()['text'] as String,
+                    at: _time(d.data()['at']),
+                  )),
+          ].nonNulls.toList());
+
+  @override
+  Future<void> saveMessage(Conversation chat, Message message) =>
+      _saved.doc(message.id).set({
+        'conversationId': chat.id,
+        'from': chat.nameOf(message.senderId),
+        'chat': _short(chat.titleFor(_uid)),
+        'text': message.preview,
+        'at': FieldValue.serverTimestamp(),
+      });
+
+  @override
+  Future<void> dropSaved(String messageId) => _saved.doc(messageId).delete();
+
+  @override
+  Future<void> setBirthday(String birthday) async {
+    await _db.collection('users').doc(_uid).update({
+      'birthday': birthday.isEmpty ? FieldValue.delete() : birthday,
+    });
+    _me = _me!.copyWith(birthday: birthday);
+    People.instance.put(_me!);
+    _authChanges.add(_me);
+  }
+
+  @override
   AppUser? get me => _me;
 
   @override
   Stream<AppUser?> get authChanges => _authChanges.stream;
 
   void _setMe(AppUser? user) {
+    if (user?.id != _me?.id) _games = null;
     _me = user;
     _startPeople();
     _authChanges.add(user);
@@ -86,6 +155,8 @@ class FirebaseChatService implements ChatService {
   void _startPeople() {
     People.instance.start(loadUser, loadGroupPhoto);
     Wallpapers.instance.start(this);
+    _chatList.clear();
+    _openMessages.clear();
     _blocksSub?.cancel();
     _blocksSub = null;
     blocked.value = const {};
@@ -110,6 +181,7 @@ class FirebaseChatService implements ChatService {
       final d = doc.data() ?? const {};
       hidden.value = HiddenChats(
         ids: {...(d['chats'] as List? ?? const []).cast<String>()},
+        locked: {...(d['locked'] as List? ?? const []).cast<String>()},
         salt: d['salt'] as String? ?? '',
         pinHash: d['pin'] as String? ?? '',
       );
@@ -117,6 +189,7 @@ class FirebaseChatService implements ChatService {
     People.instance.put(user);
     _startFriends();
     Push.instance.start(_token, user.id).ignore();
+    Relay.instance.start(_token);
     _blocksSub = _live.follow(_blocks.snapshots).listen((s) {
       blocked.value = {
         for (final doc in s.docs)
@@ -162,6 +235,14 @@ class FirebaseChatService implements ChatService {
   Future<void> setChatHidden(String conversationId, bool hide) =>
       _hiddenDoc.set({
         'chats': hide
+            ? FieldValue.arrayUnion([conversationId])
+            : FieldValue.arrayRemove([conversationId]),
+      }, SetOptions(merge: true));
+
+  @override
+  Future<void> setChatLocked(String conversationId, bool lock) =>
+      _hiddenDoc.set({
+        'locked': lock
             ? FieldValue.arrayUnion([conversationId])
             : FieldValue.arrayRemove([conversationId]),
       }, SetOptions(merge: true));
@@ -215,6 +296,7 @@ class FirebaseChatService implements ChatService {
         banner: (data['banner'] as num?)?.toInt() ?? 0,
         note: data['note'] as String? ?? '',
         noteAt: data['noteAt'] == null ? null : _time(data['noteAt']),
+        birthday: data['birthday'] as String? ?? '',
       );
 
   @override
@@ -299,6 +381,10 @@ class FirebaseChatService implements ChatService {
   }
 
   @override
+  Future<bool> isUsernameTaken(String username) async =>
+      (await _db.collection('usernames').doc(username).get()).exists;
+
+  @override
   Future<void> signIn({required String email, required String password}) async {
     try {
       final result = await _auth.signInWithEmailAndPassword(
@@ -356,10 +442,23 @@ class FirebaseChatService implements ChatService {
       for (final doc in (await _blocks.get()).docs) {
         await doc.reference.delete();
       }
+      final notes = await _feedback.where('from', isEqualTo: me.id).get();
+      for (final doc in notes.docs) {
+        await deleteFeedback(_feedbackFrom(doc.id, doc.data()));
+      }
       await _forgetFriends();
       await _forgetFollows();
       for (final doc in (await _private.get()).docs) {
         await doc.reference.delete();
+      }
+      // Older rules don't know these yet.
+      try {
+        await communities.forgetMe();
+        for (final doc in (await _saved.get()).docs) {
+          await doc.reference.delete();
+        }
+      } on FirebaseException catch (e) {
+        if (!_isRefused(e)) rethrow;
       }
       await Push.instance.stop();
       final batch = _db.batch();
@@ -425,6 +524,83 @@ class FirebaseChatService implements ChatService {
         'messageText': _short(message?.preview ?? ''),
         'at': FieldValue.serverTimestamp(),
       });
+
+  // --------------------------------------------------------------- feedback
+
+  CollectionReference<Map<String, dynamic>> get _feedback =>
+      _db.collection('feedback');
+
+  @override
+  Future<void> sendFeedback(NewFeedback note) {
+    final doc = _feedback.doc();
+    final photo = note.photo;
+    final batch = _db.batch()
+      ..set(doc, {
+        'from': _uid,
+        'name': _me!.name,
+        'kind': note.kind.name,
+        'text': note.text,
+        'device': note.device,
+        'hasPhoto': photo != null,
+        'done': false,
+        'at': FieldValue.serverTimestamp(),
+      });
+    // Apart, so the list stays quick to load.
+    if (photo != null) {
+      batch.set(doc.collection('media').doc('photo'), {'bytes': Blob(photo)});
+    }
+    return batch.commit();
+  }
+
+  @override
+  Future<int?> openFeedback() async {
+    if (!(await _db.collection('admins').doc(_uid).get()).exists) return null;
+    final open = await _feedback.where('done', isEqualTo: false).count().get();
+    return open.count ?? 0;
+  }
+
+  @override
+  Stream<List<FeedbackNote>> feedback() => _live
+      .follow(_feedback.orderBy('at', descending: true).limit(100).snapshots)
+      .map((s) => [
+            for (final doc in s.docs) _feedbackFrom(doc.id, doc.data()),
+          ]);
+
+  FeedbackNote _feedbackFrom(String id, Map<String, dynamic> d) => FeedbackNote(
+        id: id,
+        from: '${d['from']}',
+        name: '${d['name'] ?? 'Someone'}',
+        kind: FeedbackKind.of(d['kind']),
+        text: '${d['text'] ?? ''}',
+        device: '${d['device'] ?? ''}',
+        hasPhoto: d['hasPhoto'] == true,
+        isDone: d['done'] == true,
+        at: (d['at'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      );
+
+  @override
+  Future<Uint8List?> feedbackPhoto(String id) async {
+    try {
+      final doc =
+          await _feedback.doc(id).collection('media').doc('photo').get();
+      return (doc.data()?['bytes'] as Blob?)?.bytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> setFeedbackDone(FeedbackNote note, bool done) =>
+      _feedback.doc(note.id).update({'done': done});
+
+  @override
+  Future<void> deleteFeedback(FeedbackNote note) {
+    final doc = _feedback.doc(note.id);
+    final batch = _db.batch();
+    if (note.hasPhoto) batch.delete(doc.collection('media').doc('photo'));
+    batch.delete(doc);
+    return batch.commit();
+  }
 
   // ---------------------------------------------------------- online status
 
@@ -670,7 +846,7 @@ class FirebaseChatService implements ChatService {
     }
   }
 
-  static const _maxCircle = 40;
+  static const _maxCircle = 10;
 
   Future<Map<String, Set<String>>> _loadCircle() async {
     final known = _circle;
@@ -683,7 +859,7 @@ class FirebaseChatService implements ChatService {
     final lists = await Future.wait([
       for (final id in some)
         _friendsOf(id)
-            .limit(100)
+            .limit(30)
             .get()
             .then((s) => {for (final d in s.docs) d.id})
             // Somebody who keeps their list private.
@@ -696,15 +872,9 @@ class FirebaseChatService implements ChatService {
   @override
   Future<List<String>> mutualsWith(String userId) async {
     final mine = friends.value.ids.where((id) => id != userId).toList();
-    if (mine.length <= _maxCircle) {
-      return [
-        for (final entry in (await _loadCircle()).entries)
-          if (entry.key != userId && entry.value.contains(userId)) entry.key,
-      ];
-    }
-    // With many friends, only asks each of them about this one person.
+    // Asks some of them about this one person. Every one counts as a read.
     final known = await Future.wait([
-      for (final id in mine.take(300))
+      for (final id in mine.take(25))
         _friendsOf(id)
             .doc(userId)
             .get()
@@ -720,7 +890,7 @@ class FirebaseChatService implements ChatService {
 
   @override
   Future<List<Suggestion>> quickAdd(List<Conversation> mine) async {
-    const wanted = 20;
+    const wanted = 12;
     bool canAdd(String id) =>
         id != _uid &&
         !blocked.value.containsKey(id) &&
@@ -915,6 +1085,21 @@ class FirebaseChatService implements ChatService {
           question: value['question'] as String,
           options: List<String>.from(value['options'] as List));
 
+  Event? _eventFrom(Object? value) => value is! Map
+      ? null
+      : Event(
+          title: value['title'] as String,
+          place: value['place'] as String? ?? '',
+          at: (value['at'] as Timestamp).toDate());
+
+  PlayInfo? _playFrom(Object? value) {
+    if (value is! Map) return null;
+    final kind = PlayKind.byName(value['kind']);
+    return kind == null
+        ? null
+        : PlayInfo(id: value['id'] as String, kind: kind);
+  }
+
   GroupCallInfo? _callFrom(Object? value) {
     if (value is! Map) return null;
     final id = value['id'];
@@ -973,6 +1158,8 @@ class FirebaseChatService implements ChatService {
       gif: _gifFrom(d['gif']),
       voice: _voiceFrom(d['voice']),
       poll: _orNull<Poll?>(() => _pollFrom(d['poll'])),
+      event: _orNull<Event?>(() => _eventFrom(d['event'])),
+      play: _orNull<PlayInfo?>(() => _playFrom(d['play'])),
       votes: _orNull(() => _numbers(d['votes'])) ?? const {},
       replyText: d['replyText'] as String?,
       replySenderId: d['replySenderId'] as String?,
@@ -985,14 +1172,25 @@ class FirebaseChatService implements ChatService {
     );
   }
 
+  final _chatList = SharedList<Conversation>();
+
   @override
   Stream<List<Conversation>> conversations() {
     final mine = _conversations.where('members', arrayContains: _uid);
-    return _live.follow(mine.snapshots).map((s) => [
-          for (final d in s.docs)
-            _orNull(() => _conversationFrom(d.id, d.data())),
-        ].nonNulls.toList()
-          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)));
+    // Firestore says when it only has its own copy, which means that there is
+    // no connection.
+    return _live
+        .follow(() => mine.snapshots(includeMetadataChanges: true))
+        .map((s) {
+      offline.value = s.metadata.isFromCache;
+      final list = [
+        for (final d in s.docs)
+          _orNull(() => _conversationFrom(d.id, d.data())),
+      ].nonNulls.toList()
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      _chatList.put(list);
+      return list;
+    });
   }
 
   Future<void>? _refreshing;
@@ -1002,10 +1200,25 @@ class FirebaseChatService implements ChatService {
       _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
 
   Future<void> _refresh() async {
+    // Asks the server itself, so this only succeeds if we are really online.
+    Future<void> ask(int seconds) => _conversations
+        .where('members', arrayContains: _uid)
+        .limit(1)
+        .get(const GetOptions(source: Source.server))
+        .timeout(Duration(seconds: seconds));
+
     // A phone that slept can keep a dead connection open for minutes. Turning
-    // the network off and on makes Firestore connect again and catch up. Not
-    // during a call, which is set up over the same connection.
-    if (!(_calls?.busy ?? false)) {
+    // the network off and on makes Firestore connect again and catch up, but
+    // then everything on screen is checked again, which counts as reads. So
+    // only if there is no answer. Not during a call, which is set up over the
+    // same connection.
+    var works = true;
+    try {
+      await ask(4);
+    } catch (_) {
+      works = false;
+    }
+    if (!works && !(_calls?.busy ?? false)) {
       try {
         await _db.disableNetwork();
       } finally {
@@ -1017,23 +1230,25 @@ class FirebaseChatService implements ChatService {
       _stopFriends();
       _startFriends();
     }
-    // Asks the server itself, so this only succeeds if we are really online.
-    await _conversations
-        .where('members', arrayContains: _uid)
-        .limit(1)
-        .get(const GetOptions(source: Source.server))
-        .timeout(const Duration(seconds: 12));
+    if (!works) await ask(12);
   }
 
   @override
-  Stream<Conversation?> conversation(String id) =>
-      _live.follow(_conversations.doc(id).snapshots).map((doc) {
-        final data = doc.data();
-        return data == null ? null : _conversationFrom(doc.id, data);
-      });
+  Stream<Conversation?> conversation(String id) => _chatList.follow(
+      (chat) => chat.id == id,
+      () => _live.follow(_conversations.doc(id).snapshots).map((doc) {
+            final data = doc.data();
+            return data == null ? null : _conversationFrom(doc.id, data);
+          }));
 
   @override
-  Stream<List<Message>> messages(String conversationId, {required int limit}) {
+  Stream<List<Message>> messages(String conversationId, {required int limit}) =>
+      _openMessages.follow(
+          '$conversationId $limit', () => _loadMessages(conversationId, limit));
+
+  final _openMessages = KeptStreams<List<Message>>();
+
+  Stream<List<Message>> _loadMessages(String conversationId, int limit) {
     final newest = _conversations
         .doc(conversationId)
         .collection('messages')
@@ -1132,8 +1347,8 @@ class FirebaseChatService implements ChatService {
     final start =
         List.generate(4, (_) => letters[random.nextInt(letters.length)]).join();
     final byId = _db.collection('users').orderBy(FieldPath.documentId);
-    addAll(await byId.startAt([start]).limit(24).get());
-    if (found.length < wanted) addAll(await byId.limit(24).get());
+    addAll(await byId.startAt([start]).limit(12).get());
+    if (found.length < wanted) addAll(await byId.limit(12).get());
     return found.values.toList();
   }
 
@@ -1211,7 +1426,15 @@ class FirebaseChatService implements ChatService {
           'question': draft.poll!.question,
           'options': draft.poll!.options,
         },
-      if (draft.poll != null) 'votes': <String, int>{},
+      if (draft.event != null)
+        'event': {
+          'title': draft.event!.title,
+          'place': draft.event!.place,
+          'at': Timestamp.fromDate(draft.event!.at),
+        },
+      if (draft.play != null)
+        'play': {'id': draft.play!.id, 'kind': draft.play!.kind.name},
+      if (draft.poll != null || draft.event != null) 'votes': <String, int>{},
       if (replyTo != null) 'replyText': _short(replyTo.preview),
       if (replyTo != null) 'replySenderId': replyTo.senderId,
       if (vanish != null)
@@ -1236,6 +1459,9 @@ class FirebaseChatService implements ChatService {
       if (!draft.isNotice) 'spoke.$_uid': true,
       for (final id in conversation.othersThan(_uid))
         'unread.$id': FieldValue.increment(1),
+      // Whoever writes has read the rest. Here it costs nothing extra.
+      'unread.$_uid': 0,
+      'lastRead.$_uid': FieldValue.serverTimestamp(),
     });
     await batch.commit();
     announce(_token, {'chat': conversation.id, 'message': message.id}).ignore();
@@ -1391,6 +1617,8 @@ class FirebaseChatService implements ChatService {
       'voice': FieldValue.delete(),
       'poll': FieldValue.delete(),
       'votes': FieldValue.delete(),
+      'event': FieldValue.delete(),
+      'play': FieldValue.delete(),
       'replyText': FieldValue.delete(),
       'replySenderId': FieldValue.delete(),
       'reactions': <String, String>{},
