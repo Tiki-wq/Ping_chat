@@ -89,7 +89,9 @@ class _ForwardScreenState extends State<ForwardScreen> {
         builder: (context, snapshot) {
           final chats = [
             for (final c in snapshot.data ?? const <Conversation>[])
-              if (c.isGroup || c.lastText.isNotEmpty) c,
+              if ((c.isGroup || c.lastText.isNotEmpty) &&
+                  !widget.service.hidden.value.ids.contains(c.id))
+                c,
           ];
           if (snapshot.hasError || !snapshot.hasData || chats.isEmpty) {
             return Center(

@@ -8,6 +8,7 @@ import '../chat_themes.dart';
 import '../models.dart';
 import '../theme.dart';
 import 'emoji_text.dart';
+import 'game_bubble.dart';
 import 'poll.dart';
 import 'pop_in.dart';
 import 'sticker_sheet.dart';
@@ -27,6 +28,9 @@ class MessageBubble extends StatelessWidget {
     this.onImageTap,
     this.myId = '',
     this.onVote,
+    this.onOpenOnce,
+    this.isGroup = false,
+    this.game = const GameActions(),
   });
 
   final Message message;
@@ -44,6 +48,13 @@ class MessageBubble extends StatelessWidget {
 
   /// Null takes your vote in a poll back.
   final ValueChanged<int?>? onVote;
+
+  /// Opens a view once photo. Null if you can't.
+  final VoidCallback? onOpenOnce;
+  final bool isGroup;
+  final GameActions game;
+
+  bool get openedByMe => message.openedBy.contains(myId);
 
   static final _onlyEmoji =
       RegExp(r'^[\p{Extended_Pictographic}\u200d\ufe0f\s]+$', unicode: true);
@@ -165,7 +176,10 @@ class MessageBubble extends StatelessWidget {
               onVote: onVote,
             ),
           ),
-        if (hasText && bigEmoji)
+        if (message.isOnce) _once(colors),
+        if (message.game != null)
+          GameBubble(message: message, actions: game)
+        else if (hasText && bigEmoji)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child:
@@ -208,6 +222,48 @@ class MessageBubble extends StatelessWidget {
           child: child,
         ),
       );
+
+  Widget _once(AppColors colors) {
+    final opened = message.openedBy.length;
+    final isOver = isMine ? opened > 0 : openedByMe;
+    final color = isMine ? Colors.white : colors.text;
+    final text = isMine
+        ? opened == 0
+            ? 'View once photo'
+            : isGroup
+                ? 'Opened by $opened'
+                : 'Opened'
+        : openedByMe
+            ? 'Opened'
+            : 'Tap to view photo';
+    return Semantics(
+      button: onOpenOnce != null,
+      child: GestureDetector(
+        onTap: onOpenOnce,
+        child: _bubble(
+          colors,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(isOver ? CupertinoIcons.eye_slash : Icons.looks_one_outlined,
+                  size: 22,
+                  color: onOpenOnce == null ? color : AppColors.accent),
+              const SizedBox(width: 9),
+              Flexible(
+                child: Text(text,
+                    style: TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: onOpenOnce == null
+                            ? FontWeight.w400
+                            : FontWeight.w600,
+                        color: color)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _gif(AppColors colors, Gif gif) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6),

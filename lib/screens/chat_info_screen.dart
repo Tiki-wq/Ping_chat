@@ -123,7 +123,10 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
         action: 'Remove');
     if (!sure) return;
     await _change(
-        chat, () => widget.service.removeFromGroup(chat, id), 'removed $name');
+        chat,
+        () => widget.service.removeFromGroup(chat, id),
+        // Everybody reads this, so not the name you gave them.
+        'removed ${chat.names[id] ?? 'somebody'}');
   }
 
   Future<void> _leave(Conversation chat) async {
@@ -336,6 +339,12 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
         const SizedBox(height: 16),
         _box(colors, [
           if (other != null)
+            _row(colors, CupertinoIcons.pencil, 'Edit name', () async {
+              await editNickname(
+                  context, widget.service, other, chat.names[other] ?? '');
+              if (mounted) setState(() {});
+            }),
+          if (other != null)
             _row(
                 colors,
                 CupertinoIcons.person_crop_circle,
@@ -344,7 +353,10 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                     context,
                     widget.service,
                     People.instance.find(other) ??
-                        AppUser(id: other, name: title, username: ''))),
+                        AppUser(
+                            id: other,
+                            name: chat.names[other] ?? title,
+                            username: ''))),
           _row(colors, CupertinoIcons.search, 'Search this chat', () {
             Navigator.of(context).push(CupertinoPageRoute<void>(
               builder: (_) =>
@@ -391,7 +403,8 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
         note('Everyone in this chat sees the same theme.'),
         heading('Background'),
         _backgrounds(colors, chat, theme),
-        note('Only you see this background, on this device.'),
+        note('Only you see this background. Photos also show on your other '
+            'devices.'),
         heading('Disappearing messages'),
         Container(
           decoration: BoxDecoration(

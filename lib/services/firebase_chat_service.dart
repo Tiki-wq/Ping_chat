@@ -6,8 +6,13 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier, setEquals;
 
+import '../hidden_chats.dart';
 import '../models.dart';
+import '../nicknames.dart';
 import '../people.dart';
+import '../truth_or_dare.dart';
+import '../wallpapers.dart';
+import 'announce.dart';
 import 'call_service.dart';
 import 'chat_service.dart';
 import 'group_call_service.dart';
@@ -20,6 +25,10 @@ import 'push.dart';
 ///   conversations/{id}                   members, names, last message, unread
 ///   conversations/{id}/messages/{id}     the messages
 ///   .../messages/{id}/media/voice{n}     the sound of a voice message
+///   .../messages/{id}/media/once         a view once photo
+///   users/{uid}/private/hidden           your hidden chats and their PIN
+///   users/{uid}/private/names            your own names for people
+///   users/{uid}/private/wall_{chat}      your own wallpaper of a chat
 ///   users/{uid}/stories/{id}            stories, with photo and views below
 ///   users/{uid}/friends/{uid}           one document for each friend
 ///   friendRequests/{from}_{to}          requests nobody answered yet
@@ -44,12 +53,14 @@ class FirebaseChatService implements ChatService {
 
   CallService? _calls;
 
+  Future<String?> _token() async => _auth.currentUser?.getIdToken();
+
   @override
   CallService? get calls {
     final user = _me;
     if (user == null) return null;
     if (_calls?.me.id != user.id) {
-      _calls = CallService(user, _live);
+      _calls = CallService(user, _live, (id) => announce(_token, {'call': id}));
     }
     return _calls?..me = user;
   }
@@ -74,21 +85,106 @@ class FirebaseChatService implements ChatService {
 
   void _startPeople() {
     People.instance.start(loadUser, loadGroupPhoto);
+    Wallpapers.instance.start(this);
     _blocksSub?.cancel();
     _blocksSub = null;
     blocked.value = const {};
     _stopFriends();
+    _hiddenSub?.cancel();
+    _hiddenSub = null;
+    hidden.value = HiddenChats.loading;
+    _namesSub?.cancel();
+    _namesSub = null;
+    Nicknames.instance.value = const {};
     final user = _me;
     if (user == null) return;
+    _namesSub = _private.doc('names').snapshots().listen((doc) {
+      Nicknames.instance.value = {
+        for (final e in (doc.data() ?? const {}).entries)
+          if (e.value is String) e.key: e.value as String,
+      };
+    }, onError: (Object _) {});
+    _hiddenSub = _hiddenDoc.snapshots().listen((doc) {
+      // Offline, "not here" only means that it was never downloaded.
+      if (!doc.exists && doc.metadata.isFromCache) return;
+      final d = doc.data() ?? const {};
+      hidden.value = HiddenChats(
+        ids: {...(d['chats'] as List? ?? const []).cast<String>()},
+        salt: d['salt'] as String? ?? '',
+        pinHash: d['pin'] as String? ?? '',
+      );
+    }, onError: (Object _) => hidden.value = const HiddenChats());
     People.instance.put(user);
     _startFriends();
-    Push.instance.start(user.id).ignore();
+    Push.instance.start(_token, user.id).ignore();
     _blocksSub = _live.follow(_blocks.snapshots).listen((s) {
       blocked.value = {
         for (final doc in s.docs)
           doc.id: doc.data()['name'] as String? ?? 'Someone',
       };
     }, onError: (Object _) {});
+  }
+
+  @override
+  final ValueNotifier<HiddenChats> hidden = ValueNotifier(HiddenChats.loading);
+  StreamSubscription<Object?>? _hiddenSub;
+  StreamSubscription<Object?>? _namesSub;
+
+  CollectionReference<Map<String, dynamic>> get _private =>
+      _db.collection('users').doc(_uid).collection('private');
+
+  DocumentReference<Map<String, dynamic>> get _hiddenDoc =>
+      _private.doc('hidden');
+
+  @override
+  Future<void> setNickname(String userId, String name) =>
+      _private.doc('names').set(
+          {userId: name.isEmpty ? FieldValue.delete() : name},
+          SetOptions(merge: true));
+
+  @override
+  Future<Uint8List?> loadWallpaper(String conversationId) async {
+    final doc = await _private.doc('wall_$conversationId').get();
+    return (doc.data()?['bytes'] as Blob?)?.bytes;
+  }
+
+  @override
+  Future<void> setWallpaper(String conversationId, Uint8List? photo) async {
+    final doc = _private.doc('wall_$conversationId');
+    if (photo == null) {
+      await doc.delete();
+    } else {
+      await doc.set({'bytes': Blob(photo)});
+    }
+  }
+
+  @override
+  Future<void> setChatHidden(String conversationId, bool hide) =>
+      _hiddenDoc.set({
+        'chats': hide
+            ? FieldValue.arrayUnion([conversationId])
+            : FieldValue.arrayRemove([conversationId]),
+      }, SetOptions(merge: true));
+
+  @override
+  Future<void> setHiddenPin(String pin) {
+    final salt = HiddenChats.newSalt();
+    return _hiddenDoc.set({'salt': salt, 'pin': HiddenChats.hashPin(pin, salt)},
+        SetOptions(merge: true));
+  }
+
+  @override
+  Future<void> checkPassword(String password) async {
+    final user = _auth.currentUser!;
+    try {
+      await user.reauthenticateWithCredential(
+          EmailAuthProvider.credential(email: user.email!, password: password));
+    } on FirebaseAuthException catch (e) {
+      throw ChatException(
+          e.code == 'invalid-credential' || e.code == 'wrong-password'
+              ? 'That password is not right.'
+              : _authMessage(e));
+    }
   }
 
   /// Call once at startup, so people stay signed in between launches.
@@ -244,15 +340,7 @@ class FirebaseChatService implements ChatService {
   Future<void> deleteAccount(String password) async {
     final user = _auth.currentUser!;
     final me = _me!;
-    try {
-      await user.reauthenticateWithCredential(
-          EmailAuthProvider.credential(email: user.email!, password: password));
-    } on FirebaseAuthException catch (e) {
-      throw ChatException(
-          e.code == 'invalid-credential' || e.code == 'wrong-password'
-              ? 'That password is not right.'
-              : _authMessage(e));
-    }
+    await checkPassword(password);
     try {
       final chats =
           await _conversations.where('members', arrayContains: me.id).get();
@@ -270,6 +358,9 @@ class FirebaseChatService implements ChatService {
       }
       await _forgetFriends();
       await _forgetFollows();
+      for (final doc in (await _private.get()).docs) {
+        await doc.reference.delete();
+      }
       await Push.instance.stop();
       final batch = _db.batch();
       batch.delete(_db.collection('presence').doc(me.id));
@@ -278,7 +369,7 @@ class FirebaseChatService implements ChatService {
       await batch.commit();
       await user.delete();
     } on FirebaseException catch (_) {
-      Push.instance.start(me.id).ignore();
+      Push.instance.start(_token, me.id).ignore();
       throw const ChatException(
           'Your account was not fully deleted. Please try again.');
     }
@@ -859,6 +950,14 @@ class FirebaseChatService implements ChatService {
     );
   }
 
+  GameCard? _gameFrom(Object? value) {
+    if (value is! Map) return null;
+    final step = GameStep.values.asNameMap()[value['step']];
+    return step == null
+        ? null
+        : GameCard(step, answers: value['answers'] as String? ?? '');
+  }
+
   Message _messageFrom(DocumentSnapshot<Map<String, dynamic>> doc) {
     final d = doc.data()!;
     return Message(
@@ -867,6 +966,9 @@ class FirebaseChatService implements ChatService {
       sentAt: _time(d['sentAt']),
       text: d['text'] as String? ?? '',
       image: (d['image'] as Blob?)?.bytes,
+      isOnce: d['once'] as bool? ?? false,
+      game: _gameFrom(d['game']),
+      openedBy: {...(d['opened'] as Map? ?? const {}).keys.cast<String>()},
       sticker: d['sticker'] as String?,
       gif: _gifFrom(d['gif']),
       voice: _voiceFrom(d['voice']),
@@ -1064,7 +1166,7 @@ class FirebaseChatService implements ChatService {
   static const _pieceSize = 600 * 1024;
 
   @override
-  Future<void> sendMessage(Conversation conversation, Draft draft) {
+  Future<void> sendMessage(Conversation conversation, Draft draft) async {
     final ref = _conversations.doc(conversation.id);
     final message = ref.collection('messages').doc();
     final batch = _db.batch();
@@ -1086,7 +1188,15 @@ class FirebaseChatService implements ChatService {
       'reactions': <String, String>{},
       'unsent': false,
       if (draft.isNotice) 'notice': true,
-      if (draft.image != null) 'image': Blob(draft.image!),
+      if (draft.game != null)
+        'game': {
+          'step': draft.game!.step.name,
+          'answers': draft.game!.answers,
+        },
+      if (draft.isOnce)
+        'once': true
+      else if (draft.image != null)
+        'image': Blob(draft.image!),
       if (draft.sticker != null) 'sticker': draft.sticker,
       if (gif != null)
         'gif': {'url': gif.url, 'width': gif.width, 'height': gif.height},
@@ -1107,6 +1217,10 @@ class FirebaseChatService implements ChatService {
       if (vanish != null)
         'expiresAt': Timestamp.fromDate(DateTime.now().add(vanish)),
     });
+    if (draft.isOnce) {
+      batch.set(message.collection('media').doc('once'),
+          {'bytes': Blob(draft.image!)});
+    }
     for (var i = 0; i < pieces.length; i++) {
       batch.set(message.collection('media').doc('voice$i'),
           {'bytes': Blob(pieces[i])});
@@ -1123,12 +1237,11 @@ class FirebaseChatService implements ChatService {
       for (final id in conversation.othersThan(_uid))
         'unread.$id': FieldValue.increment(1),
     });
-    if (!conversation.isGroup && !draft.isNotice) {
-      return batch.commit().then((_) {
-        if (_me != null) _keepStreak(conversation);
-      });
+    await batch.commit();
+    announce(_token, {'chat': conversation.id, 'message': message.id}).ignore();
+    if (!conversation.isGroup && !draft.isNotice && _me != null) {
+      _keepStreak(conversation);
     }
-    return batch.commit();
   }
 
   /// Saved apart from the message, which must arrive either way.
@@ -1187,7 +1300,7 @@ class FirebaseChatService implements ChatService {
       final some = gone.skip(i).take(8).toList();
       final batch = _db.batch();
       for (final m in some) {
-        _deleteVoice(batch, all.doc(m.id), m);
+        _deleteMedia(batch, all.doc(m.id), m);
         batch.delete(all.doc(m.id));
       }
       try {
@@ -1201,8 +1314,36 @@ class FirebaseChatService implements ChatService {
     }
   }
 
-  void _deleteVoice(WriteBatch batch,
+  @override
+  Future<Uint8List> openOnce(Conversation conversation, Message message) async {
+    final doc = _conversations
+        .doc(conversation.id)
+        .collection('messages')
+        .doc(message.id);
+    final media = doc.collection('media').doc('once');
+    final Uint8List photo;
+    try {
+      final saved = await media.get(const GetOptions(source: Source.server));
+      photo = (saved.data()!['bytes'] as Blob).bytes;
+    } on FirebaseException catch (e) {
+      throw ChatException(e.code == 'permission-denied'
+          ? 'This photo was already opened.'
+          : 'Could not load the photo. Check your connection.');
+    }
+    // Marked as opened before it is shown, so closing Ping is no way around
+    // it. The last person to open it also deletes it.
+    final opened = {...message.openedBy, _uid};
+    final batch = _db.batch()..update(doc, {'opened.$_uid': true});
+    if (conversation.othersThan(message.senderId).every(opened.contains)) {
+      batch.delete(media);
+    }
+    await batch.commit();
+    return photo;
+  }
+
+  void _deleteMedia(WriteBatch batch,
       DocumentReference<Map<String, dynamic>> ref, Message message) {
+    if (message.isOnce) batch.delete(ref.collection('media').doc('once'));
     for (var i = 0; i < (message.voice?.parts ?? 0); i++) {
       batch.delete(ref.collection('media').doc('voice$i'));
     }
@@ -1238,11 +1379,13 @@ class FirebaseChatService implements ChatService {
     final ref = _conversations.doc(conversationId);
     final batch = _db.batch();
     final doc = ref.collection('messages').doc(message.id);
-    _deleteVoice(batch, doc, message);
+    _deleteMedia(batch, doc, message);
     batch.update(doc, {
       'unsent': true,
       'text': '',
       'image': FieldValue.delete(),
+      'once': FieldValue.delete(),
+      'opened': FieldValue.delete(),
       'sticker': FieldValue.delete(),
       'gif': FieldValue.delete(),
       'voice': FieldValue.delete(),

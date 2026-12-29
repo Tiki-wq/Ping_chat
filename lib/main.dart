@@ -17,6 +17,7 @@ import 'screens/splash_screen.dart';
 import 'services/chat_service.dart';
 import 'services/demo_chat_service.dart';
 import 'services/firebase_chat_service.dart';
+import 'services/screen_watch.dart';
 import 'sounds.dart';
 import 'theme.dart';
 import 'wallpapers.dart';
@@ -40,6 +41,8 @@ class PingStart extends StatefulWidget {
       Wallpapers.instance.load(),
       Alerts.instance.load(),
     ]);
+    // In case Ping was closed while a view once photo was open.
+    ScreenWatch.instance.protect(false).ignore();
     if (!useFirebase) return DemoChatService();
     if (Firebase.apps.isEmpty) {
       await Firebase.initializeApp(

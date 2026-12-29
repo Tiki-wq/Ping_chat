@@ -1,0 +1,12 @@
+{
+  // The small server that sends Ping's notifications. Runs on Cloudflare.
+  "name": "ping-notify",
+  "main": "worker.js",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": true,
+  "vars": { "PROJECT": "ping-e0ae9", "SITE": "https://ping-e0ae9.web.app" },
+  "durable_objects": {
+    "bindings": [{ "name": "BOX", "class_name": "Box" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Box"] }]
+}
