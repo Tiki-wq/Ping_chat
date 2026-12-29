@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier, setEquals;
 
+import '../feedback.dart';
 import '../hidden_chats.dart';
 import '../models.dart';
 import '../nicknames.dart';
@@ -364,6 +365,10 @@ class FirebaseChatService implements ChatService {
       for (final doc in (await _blocks.get()).docs) {
         await doc.reference.delete();
       }
+      final notes = await _feedback.where('from', isEqualTo: me.id).get();
+      for (final doc in notes.docs) {
+        await deleteFeedback(_feedbackFrom(doc.id, doc.data()));
+      }
       await _forgetFriends();
       await _forgetFollows();
       for (final doc in (await _private.get()).docs) {
@@ -433,6 +438,83 @@ class FirebaseChatService implements ChatService {
         'messageText': _short(message?.preview ?? ''),
         'at': FieldValue.serverTimestamp(),
       });
+
+  // --------------------------------------------------------------- feedback
+
+  CollectionReference<Map<String, dynamic>> get _feedback =>
+      _db.collection('feedback');
+
+  @override
+  Future<void> sendFeedback(NewFeedback note) {
+    final doc = _feedback.doc();
+    final photo = note.photo;
+    final batch = _db.batch()
+      ..set(doc, {
+        'from': _uid,
+        'name': _me!.name,
+        'kind': note.kind.name,
+        'text': note.text,
+        'device': note.device,
+        'hasPhoto': photo != null,
+        'done': false,
+        'at': FieldValue.serverTimestamp(),
+      });
+    // Apart, so the list stays quick to load.
+    if (photo != null) {
+      batch.set(doc.collection('media').doc('photo'), {'bytes': Blob(photo)});
+    }
+    return batch.commit();
+  }
+
+  @override
+  Future<int?> openFeedback() async {
+    if (!(await _db.collection('admins').doc(_uid).get()).exists) return null;
+    final open = await _feedback.where('done', isEqualTo: false).count().get();
+    return open.count ?? 0;
+  }
+
+  @override
+  Stream<List<FeedbackNote>> feedback() => _live
+      .follow(_feedback.orderBy('at', descending: true).limit(100).snapshots)
+      .map((s) => [
+            for (final doc in s.docs) _feedbackFrom(doc.id, doc.data()),
+          ]);
+
+  FeedbackNote _feedbackFrom(String id, Map<String, dynamic> d) => FeedbackNote(
+        id: id,
+        from: '${d['from']}',
+        name: '${d['name'] ?? 'Someone'}',
+        kind: FeedbackKind.of(d['kind']),
+        text: '${d['text'] ?? ''}',
+        device: '${d['device'] ?? ''}',
+        hasPhoto: d['hasPhoto'] == true,
+        isDone: d['done'] == true,
+        at: (d['at'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      );
+
+  @override
+  Future<Uint8List?> feedbackPhoto(String id) async {
+    try {
+      final doc =
+          await _feedback.doc(id).collection('media').doc('photo').get();
+      return (doc.data()?['bytes'] as Blob?)?.bytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> setFeedbackDone(FeedbackNote note, bool done) =>
+      _feedback.doc(note.id).update({'done': done});
+
+  @override
+  Future<void> deleteFeedback(FeedbackNote note) {
+    final doc = _feedback.doc(note.id);
+    final batch = _db.batch();
+    if (note.hasPhoto) batch.delete(doc.collection('media').doc('photo'));
+    batch.delete(doc);
+    return batch.commit();
+  }
 
   // ---------------------------------------------------------- online status
 

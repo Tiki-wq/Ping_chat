@@ -122,7 +122,7 @@ class _CallsScreenState extends State<CallsScreen> {
                     listenable:
                         Listenable.merge([People.instance, Nicknames.instance]),
                     builder: (context, _) => ListView.builder(
-                      padding: const EdgeInsets.only(bottom: 24),
+                      padding: const EdgeInsets.only(bottom: 84),
                       itemCount: calls.length,
                       itemBuilder: (_, i) => _tile(colors, calls[i], i),
                     ),

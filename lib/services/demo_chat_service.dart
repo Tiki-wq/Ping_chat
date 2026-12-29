@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
 
+import '../feedback.dart';
 import '../hidden_chats.dart';
 import '../models.dart';
 import '../nicknames.dart';
@@ -576,6 +577,81 @@ class DemoChatService implements ChatService {
     String conversationId = '',
     Message? message,
   }) async {}
+
+  final _feedbackPhotos = <String, Uint8List>{};
+  final _feedback = ValueNotifier<List<FeedbackNote>>([
+    FeedbackNote(
+        id: 'f1',
+        from: 'yusuf',
+        name: 'Yusuf Danladi',
+        kind: FeedbackKind.problem,
+        text: 'The ringtone keeps playing for a second after I answer.',
+        device: 'Calls page, web app, Android, 412 x 915, dark',
+        hasPhoto: false,
+        isDone: false,
+        at: DateTime.now().subtract(const Duration(hours: 3))),
+  ]);
+
+  @override
+  Future<void> sendFeedback(NewFeedback note) async {
+    final id = 'f${DateTime.now().microsecondsSinceEpoch}';
+    if (note.photo != null) _feedbackPhotos[id] = note.photo!;
+    _feedback.value = [
+      FeedbackNote(
+          id: id,
+          from: _me!.id,
+          name: _me!.name,
+          kind: note.kind,
+          text: note.text,
+          device: note.device,
+          hasPhoto: note.photo != null,
+          isDone: false,
+          at: DateTime.now()),
+      ..._feedback.value,
+    ];
+  }
+
+  @override
+  Future<int?> openFeedback() async =>
+      _feedback.value.where((n) => !n.isDone).length;
+
+  @override
+  Stream<List<FeedbackNote>> feedback() {
+    late final StreamController<List<FeedbackNote>> out;
+    void send() => out.add(_feedback.value);
+    out = StreamController(
+        onListen: () {
+          send();
+          _feedback.addListener(send);
+        },
+        onCancel: () => _feedback.removeListener(send));
+    return out.stream;
+  }
+
+  @override
+  Future<Uint8List?> feedbackPhoto(String id) async => _feedbackPhotos[id];
+
+  @override
+  Future<void> setFeedbackDone(FeedbackNote note, bool done) async =>
+      _feedback.value = [
+        for (final n in _feedback.value)
+          n.id != note.id
+              ? n
+              : FeedbackNote(
+                  id: n.id,
+                  from: n.from,
+                  name: n.name,
+                  kind: n.kind,
+                  text: n.text,
+                  device: n.device,
+                  hasPhoto: n.hasPhoto,
+                  isDone: done,
+                  at: n.at)
+      ];
+
+  @override
+  Future<void> deleteFeedback(FeedbackNote note) async =>
+      _feedback.value = _feedback.value.where((n) => n.id != note.id).toList();
 
   @override
   Future<void> setOnline(bool online) async {}

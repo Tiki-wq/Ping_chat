@@ -2,10 +2,12 @@ import 'dart:ui';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import '../models.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
+import '../widgets/feedback_button.dart';
 import '../widgets/menu.dart';
 import 'calls_screen.dart';
 import 'chats_screen.dart';
@@ -29,6 +31,9 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final _chats = ValueNotifier<List<Conversation>>(const []);
   int _tab = 0;
+
+  /// The feedback button makes room while you scroll down.
+  bool _smallButton = false;
 
   /// Tabs are only built once you open them, and stay alive after that.
   final Set<int> _opened = {0};
@@ -68,8 +73,20 @@ class _HomeScreenState extends State<HomeScreen> {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _tab = tab;
+      _smallButton = false;
       _opened.add(tab);
     });
+  }
+
+  bool _scrolled(UserScrollNotification scroll) {
+    if (scroll.metrics.axis != Axis.vertical) return false;
+    final small = switch (scroll.direction) {
+      ScrollDirection.reverse => true,
+      ScrollDirection.forward => false,
+      ScrollDirection.idle => _smallButton,
+    };
+    if (small != _smallButton) setState(() => _smallButton = small);
+    return false;
   }
 
   @override
@@ -83,7 +100,7 @@ class _HomeScreenState extends State<HomeScreen> {
       MeScreen(service: widget.service),
     ];
     final still = MediaQuery.disableAnimationsOf(context);
-    final body = Stack(
+    final pages = Stack(
       fit: StackFit.expand,
       children: [
         for (final (i, screen) in screens.indexed)
@@ -108,6 +125,22 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
+      ],
+    );
+    final body = Stack(
+      fit: StackFit.expand,
+      children: [
+        NotificationListener<UserScrollNotification>(
+            onNotification: _scrolled, child: pages),
+        Positioned(
+          right: 16,
+          bottom: 14,
+          child: FeedbackButton(
+            isSmall: _smallButton,
+            onTap: () =>
+                giveFeedback(context, widget.service, _NavBar._tabs[_tab].$1),
+          ),
+        ),
       ],
     );
     final bar = ListenableBuilder(
