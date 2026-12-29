@@ -1132,8 +1132,8 @@ class FirebaseChatService implements ChatService {
     final start =
         List.generate(4, (_) => letters[random.nextInt(letters.length)]).join();
     final byId = _db.collection('users').orderBy(FieldPath.documentId);
-    addAll(await byId.startAt([start]).limit(24).get());
-    if (found.length < wanted) addAll(await byId.limit(24).get());
+    addAll(await byId.startAt([start]).limit(12).get());
+    if (found.length < wanted) addAll(await byId.limit(12).get());
     return found.values.toList();
   }
 

@@ -94,8 +94,8 @@ class _CallsScreenState extends State<CallsScreen> {
                     return _notice(
                         colors,
                         _notPublished(snapshot.error)
-                            ? 'Your calls can’t be shown yet. The new Firestore '
-                                'rules and indexes need to be published first.'
+                            ? 'Your calls are still being prepared. Try again '
+                                'in a few minutes.'
                             : 'Could not load your calls. Check your '
                                 'connection.',
                         retry: true);
