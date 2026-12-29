@@ -1,26 +1,43 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../chat_locks.dart';
 import '../chat_themes.dart';
 import '../models.dart';
+import '../nicknames.dart';
 import '../drafts.dart';
+import '../data_saver.dart';
+import '../mentions.dart';
+import '../scheduled.dart';
+import '../translate.dart';
+import '../widgets/games/play_card.dart';
+import '../widgets/menu.dart';
+import '../widgets/offline_bar.dart';
+import '../widgets/event.dart';
+import 'games_screen.dart';
+import 'play_screen.dart';
 import '../ongoing_call.dart';
 import '../services/chat_service.dart';
+import '../services/screen_watch.dart';
 import '../sounds.dart';
 import '../start_call.dart';
 import '../theme.dart';
 import '../widgets/emoji_text.dart';
 import '../time_format.dart';
+import '../truth_or_dare.dart';
 import '../voice_player.dart';
 import '../wallpapers.dart';
 import '../widgets/avatar.dart';
 import '../widgets/composer.dart';
+import '../widgets/game_bubble.dart';
 import '../widgets/message_actions.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/motion.dart';
+import '../widgets/pin_pad.dart';
 import '../widgets/pull_to_refresh.dart';
 import '../widgets/pop_in.dart';
 import '../widgets/safety.dart';
@@ -29,6 +46,7 @@ import '../widgets/typing_dots.dart';
 import 'chat_info_screen.dart';
 import 'forward_screen.dart';
 import 'group_call_screen.dart';
+import 'once_viewer.dart';
 import 'profile_screen.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -46,7 +64,7 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
-  static const _pageSize = 40;
+  final _pageSize = DataSaver.instance.page;
 
   late final String _myId = widget.service.me!.id;
   final _scroll = ScrollController();
@@ -63,10 +81,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   StreamSubscription<Presence?>? _presenceSub;
   Presence? _presence;
+  StreamSubscription<void>? _shotsSub;
+
+  /// A photo from this chat covers the screen.
+  bool _viewingPhoto = false;
+  bool _viewingOnce = false;
 
   /// When each new message arrived here, so only those play the animation.
   final Map<String, DateTime> _arrived = {};
-  int _limit = _pageSize;
+  late int _limit = _pageSize;
   bool _chatFailed = false;
   bool _messagesFailed = false;
 
@@ -92,7 +115,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (!far) _newBelow = 0;
       });
     });
+    ChatLocks.instance.addListener(_lockChanged);
+    ChatLocks.instance.start(widget.service);
     widget.service.blocked.addListener(_redraw);
+    Nicknames.instance.addListener(_redraw);
+    Wallpapers.instance.addListener(_redraw);
+    _shotsSub = ScreenWatch.instance.shots
+        .listen((_) => _screenshot(), onError: (Object _) {});
     OngoingCall.instance.addListener(_markRead);
     _conversationSub = widget.service
         .conversation(widget.conversationId)
@@ -125,10 +154,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _markOnLeaving();
     _refresh?.cancel();
     VoicePlayer.instance.stop();
     _presenceSub?.cancel();
+    ChatLocks.instance.removeListener(_lockChanged);
+    ChatLocks.instance.close(widget.conversationId);
     widget.service.blocked.removeListener(_redraw);
+    Nicknames.instance.removeListener(_redraw);
+    Wallpapers.instance.removeListener(_redraw);
+    _shotsSub?.cancel();
     OngoingCall.instance.removeListener(_markRead);
     _conversationSub?.cancel();
     _messagesSub?.cancel();
@@ -149,6 +184,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) _markRead();
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      _markOnLeaving();
+    }
   }
 
   void _watchPresence(Conversation chat) {
@@ -216,15 +255,91 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _listenToMessages();
   }
 
+  bool get _covered =>
+      !ChatLocks.instance.isReady ||
+      ChatLocks.instance.needsPin(widget.conversationId);
+
+  void _lockChanged() {
+    if (!mounted) return;
+    if (_covered) {
+      _focus.unfocus();
+      VoicePlayer.instance.stop();
+      // Closes the chat's settings, search and photos too.
+      final route = ModalRoute.of(context);
+      if (route != null && !route.isCurrent && route.isActive) {
+        Navigator.of(context).popUntil((r) => r == route);
+      }
+    }
+    setState(() {});
+    _markRead();
+  }
+
   /// Only counts as read while this chat is actually on screen.
   void _markRead() {
     final call = OngoingCall.instance;
-    if (!mounted || !_isOnTop || (call.isActive && !call.isSmall)) return;
+    if (!mounted || _covered || !_isOnTop || (call.isActive && !call.isSmall))
+      return;
     final state = WidgetsBinding.instance.lifecycleState;
     if (state != null && state != AppLifecycleState.resumed) return;
     if ((_conversation?.unread[_myId] ?? 0) == 0) return;
-    _run(widget.service.markRead(widget.conversationId), quiet: true);
+    // One at a time, and with a rest after a refusal. A refused change jumps
+    // back, which would otherwise start the next try at once, without end.
+    if (_marking || DateTime.now().isBefore(_markAgainAt)) return;
+    // In a group, everybody's phone hears that you read something. With ten
+    // people that is a hundred updates for one message, so not every time.
+    final wait = _nextMark.difference(DateTime.now());
+    if ((_conversation?.isGroup ?? false) && wait > Duration.zero) {
+      _markLater ??= Timer(wait, () {
+        _markLater = null;
+        _markRead();
+      });
+      return;
+    }
+    _nextMark = DateTime.now().add(const Duration(seconds: 30));
+    _marking = true;
+    widget.service.markRead(widget.conversationId).then((_) {
+      _marking = false;
+      // Something may have arrived in the meantime.
+      Timer(const Duration(seconds: 1), _markRead);
+    }, onError: (Object _) {
+      _marking = false;
+      _markAgainAt = DateTime.now().add(const Duration(minutes: 1));
+    });
   }
+
+  /// Leaving the group, so what waited is saved now.
+  void _markOnLeaving() {
+    if (_markLater == null) return;
+    _markLater!.cancel();
+    _markLater = null;
+    if ((_conversation?.unread[_myId] ?? 0) == 0) return;
+    widget.service.markRead(widget.conversationId).ignore();
+  }
+
+  Timer? _markLater;
+  DateTime _nextMark = DateTime(0);
+
+  DateTime _typingAt = DateTime(0);
+
+  void _typing(bool value) {
+    final chat = _conversation;
+    if (chat == null) return;
+    if (chat.isGroup) {
+      // Everybody in the group gets each of these. The dots go away by
+      // themselves after ten seconds, so stopping needs no message.
+      final again = DateTime.now().difference(_typingAt);
+      if (!value ||
+          chat.members.length > 8 ||
+          again < const Duration(seconds: 8)) {
+        return;
+      }
+      _typingAt = DateTime.now();
+    }
+    _run(widget.service.setTyping(widget.conversationId, value), quiet: true);
+  }
+
+  bool _marking = false;
+  DateTime _markAgainAt = DateTime(0);
 
   Future<void> _run(Future<void> work, {bool quiet = false}) async {
     try {
@@ -250,17 +365,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     Sounds.instance.send();
     // Not awaited: when offline, Firestore keeps it and sends it later.
-    _run(widget.service.sendMessage(
-        conversation,
-        Draft(
-          text: draft.text,
-          image: draft.image,
-          sticker: draft.sticker,
-          gif: draft.gif,
-          voice: draft.voice,
-          poll: draft.poll,
-          replyTo: _replyTo,
-        )));
+    _run(widget.service.sendMessage(conversation, draft.inReplyTo(_replyTo)));
     setState(() => _replyTo = null);
     if (_scroll.hasClients) {
       _scroll.animateTo(0,
@@ -310,18 +415,96 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _focusSoon();
   }
 
-  String _nameOf(String userId) => userId == _myId
-      ? 'You'
-      : _conversation?.nameOf(userId).split(' ').first ?? '';
+  bool get _hasPhoto =>
+      Wallpapers.instance.of(widget.conversationId)?.photo != null;
 
-  void _showActions(Message message, bool isLatest) {
+  /// Small grey text gets a background when it stands on a photo.
+  Widget _onWall(AppColors colors, Widget text) => !_hasPhoto
+      ? text
+      : Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+          decoration: BoxDecoration(
+            color: colors.background.withAlpha(220),
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: text,
+        );
+
+  /// Answers a "Truth or dare?" card with a random question.
+  void _pick(Message card, GameStep step) {
+    final used = {
+      for (final m in _messages ?? const <Message>[])
+        if (m.game != null) m.text,
+    };
+    _send(Draft(
+        text: nextQuestion(step, used),
+        game: GameCard(step, answers: card.id)));
+  }
+
+  GameActions _gameActions(List<Message> messages, Message message) {
+    final card = message.game;
+    if (card == null) return const GameActions();
+    final isMine = message.senderId == _myId;
+    if (card.step == GameStep.ask) {
+      final picks = {
+        for (final m in messages)
+          if (m.game?.answers == message.id) m.senderId: m.game!.name,
+      };
+      if (!isMine && !picks.containsKey(_myId)) {
+        return GameActions(
+          status: '${_nameOf(message.senderId)} is asking. Pick one.',
+          onPick: (step) => _pick(message, step),
+        );
+      }
+      return GameActions(
+        status: picks.isEmpty
+            ? 'Waiting for ${_conversation!.isGroup ? 'someone' : _nameOf(_conversation!.othersThan(_myId).first)} to pick…'
+            : [
+                for (final p in picks.entries)
+                  '${_nameOf(p.key)} picked ${p.value.toLowerCase()}.'
+              ].join('\n'),
+      );
+    }
+    // Only the newest card has buttons, so old rounds stay tidy.
+    final newest = messages.firstWhere((m) => m.game != null && !m.unsent);
+    if (!isMine || newest.id != message.id) return const GameActions();
+    final others = _conversation!.othersThan(_myId);
+    return GameActions(
+      onAnswer: () => _reply(message),
+      askBack: _conversation!.isGroup || others.isEmpty
+          ? 'Ask the group next'
+          : 'Ask ${_nameOf(others.first)} next',
+      onAskBack: () => _send(
+          const Draft(text: 'Truth or dare?', game: GameCard(GameStep.ask))),
+    );
+  }
+
+  String _nameOf(String userId) =>
+      userId == _myId ? 'You' : _conversation?.shortNameOf(userId) ?? '';
+
+  void _showActions(Message message, bool isLatest,
+      {required Rect place, required Widget bubble}) {
     showMessageActions(
       context,
+      place: place,
+      bubble: bubble,
       message: message,
       myId: _myId,
       onReply: () => _reply(message),
       // The sound of a voice message is saved with the first one only.
-      onForward: message.voice == null ? () => _forward(message) : null,
+      // A game stays in the chat it was started in.
+      onForward: message.voice == null &&
+              !message.isOnce &&
+              message.game == null &&
+              message.play == null
+          ? () => _forward(message)
+          : null,
+      onSave: message.play == null && !message.isOnce && message.game == null
+          ? () => _save(message)
+          : null,
+      onTranslate: message.text.isEmpty || message.game != null
+          ? null
+          : () => _translate(message),
       onReact: (emoji) =>
           _run(widget.service.react(widget.conversationId, message, emoji)),
       onUnsend: () => _run(widget.service
@@ -343,6 +526,156 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               ),
     );
   }
+
+  /// Tells everyone in the chat about a screenshot of it.
+  void _screenshot() {
+    final chat = _conversation;
+    final onTop = ModalRoute.of(context)?.isCurrent ?? false;
+    if (chat == null || !(onTop || _viewingPhoto || _viewingOnce)) return;
+    _run(
+        widget.service.sendMessage(
+            chat,
+            Draft.notice(_viewingOnce
+                ? 'tried to screenshot a view once photo'
+                : 'took a screenshot of this chat')),
+        quiet: true);
+  }
+
+  bool _openingOnce = false;
+
+  Future<void> _openOnce(Message message) async {
+    if (_openingOnce) return;
+    _openingOnce = true;
+    try {
+      final photo = await widget.service.openOnce(_conversation!, message);
+      if (!mounted) return;
+      _viewingOnce = true;
+      await Navigator.of(context).push(CupertinoPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => OnceViewer(photo: photo),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(e is ChatException
+              ? e.message
+              : 'Could not open the photo. Please try again.')));
+    } finally {
+      _viewingOnce = false;
+      _openingOnce = false;
+    }
+  }
+
+  Future<void> _viewImage(Uint8List bytes) async {
+    _viewingPhoto = true;
+    await showPhoto(context, bytes);
+    _viewingPhoto = false;
+  }
+
+  Future<void> _save(Message message) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await widget.service.saveMessage(_conversation!, message);
+      messenger.showSnackBar(const SnackBar(
+          content: Text('Saved. Find it under Me, Saved messages.')));
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text('That did not go through. Please try again.')));
+    }
+  }
+
+  Future<void> _translate(Message message) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(const SnackBar(
+        duration: Duration(seconds: 60), content: Text('Translating…')));
+    final result = await toEnglish(message.text);
+    messenger.clearSnackBars();
+    if (!mounted) return;
+    if (result == null) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text('Nothing to translate, or this device doesn’t know '
+              'that language yet.')));
+      return;
+    }
+    final (text, isRough) = result;
+    await showPingSheet<void>(
+      context,
+      title: 'In English',
+      message: isRough
+          ? 'Word by word from Pidgin, so it is only a rough guess.'
+          : 'Translated on this device. Nothing was sent anywhere.',
+      builder: (sheet) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 6, 24, 26),
+        child: SelectableText(text,
+            style: TextStyle(
+                fontSize: 18, height: 1.4, color: AppColors.of(sheet).text)),
+      ),
+    );
+  }
+
+  Future<void> _schedule(String text, DateTime at) async {
+    final messenger = ScaffoldMessenger.of(context);
+    await ScheduledMessages.instance.add(widget.conversationId, text, at);
+    messenger.showSnackBar(
+        SnackBar(content: Text('It goes out on ${eventTime(at)}.')));
+  }
+
+  /// What is waiting to be sent here.
+  Widget _scheduledBar(AppColors colors) => ListenableBuilder(
+        listenable: ScheduledMessages.instance,
+        builder: (context, _) {
+          final waiting = ScheduledMessages.instance.of(widget.conversationId);
+          if (waiting.isEmpty) return const SizedBox.shrink();
+          return InkWell(
+            onTap: _showScheduled,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 8, 14, 6),
+              child: Row(
+                children: [
+                  Icon(CupertinoIcons.clock, size: 17, color: colors.tint),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                        waiting.length == 1
+                            ? '1 message goes out later'
+                            : '${waiting.length} messages go out later',
+                        style: TextStyle(fontSize: 14.5, color: colors.tint)),
+                  ),
+                  Icon(CupertinoIcons.chevron_right,
+                      size: 14, color: colors.secondary),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+
+  Future<void> _showScheduled() async {
+    final waiting = ScheduledMessages.instance.of(widget.conversationId);
+    final id = await showPingMenu<String>(
+      context,
+      title: 'Going out later',
+      message: 'Tap one to take it back.',
+      items: [
+        for (final m in waiting)
+          MenuItem(
+              m.id, m.text.characters.take(80).toString(), CupertinoIcons.clock,
+              detail: eventTime(m.at)),
+      ],
+    );
+    if (id == null || !mounted) return;
+    final text = waiting.firstWhere((m) => m.id == id).text;
+    final sure = await confirm(context,
+        title: 'Don’t send this message?', text: text, action: 'Don’t send');
+    if (sure) await ScheduledMessages.instance.remove(id);
+  }
+
+  /// First names, to mention people in a group.
+  Set<String> get _names => {
+        if (_conversation case final chat? when chat.isGroup)
+          // Everybody reads these, so never the names you gave people.
+          for (final id in chat.members) mentionName(chat.names[id] ?? ''),
+      };
 
   /// Double tap, like on a photo you love.
   void _heart(Message message) {
@@ -403,7 +736,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final conversation = _conversation;
-    final typing = conversation?.typingNow(_myId) ?? const <String>[];
     final otherId = conversation == null || conversation.isGroup
         ? null
         : conversation.othersThan(_myId).first;
@@ -423,6 +755,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ),
         actions: [
           if (conversation != null &&
+              !_covered &&
               blockedName == null &&
               widget.service.calls != null) ...[
             IconButton(
@@ -442,7 +775,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             ? null
             : GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => _openInfo(conversation),
+                onTap: _covered ? null : () => _openInfo(conversation),
                 child: Semantics(
                   button: true,
                   hint: 'Opens chat settings',
@@ -492,69 +825,104 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 ),
               ),
       ),
-      body: Column(
+      // The chat stays alive below the cover, so nothing you typed is lost.
+      body: Stack(
+        fit: StackFit.expand,
         children: [
-          if (conversation != null &&
-              conversation.isGroup &&
-              (conversation.call?.isLive ?? false) &&
-              widget.service.calls != null)
-            _callBanner(conversation, conversation.call!),
-          Expanded(
-            child: ListenableBuilder(
-              listenable: Wallpapers.instance,
-              builder: (context, child) => ChatWallpaper(
-                theme: ChatTheme.byId(conversation?.themeId ?? ''),
-                own: Wallpapers.instance.of(widget.conversationId),
-                child: child!,
-              ),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  _body(colors),
-                  Positioned(right: 14, bottom: 14, child: _toLatest(colors)),
-                ],
-              ),
-            ),
+          ExcludeFocus(
+            excluding: _covered,
+            child: ExcludeSemantics(
+                excluding: _covered, child: _page(colors, conversation)),
           ),
-          if (typing.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
-              child: Row(
-                children: [
-                  const TypingDots(),
-                  if (conversation!.isGroup) ...[
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: EmojiText(typing.map(_nameOf).join(', '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style:
-                              TextStyle(fontSize: 13, color: colors.secondary)),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          if (blockedName != null)
-            _blockedBar(colors, otherId!, blockedName)
-          else
-            Composer(
-              draft: Drafts.instance.of(widget.conversationId),
-              onDraft: (text) =>
-                  Drafts.instance.save(widget.conversationId, text),
-              focusNode: _focus,
-              onSend: _send,
-              onTyping: (value) => _run(
-                  widget.service.setTyping(widget.conversationId, value),
-                  quiet: true),
-              replyName: _replyTo == null ? null : _nameOf(_replyTo!.senderId),
-              replyText: _replyTo?.preview,
-              onCancelReply: () => setState(() => _replyTo = null),
-              editing: _editing,
-              onCancelEdit: () => setState(() => _editing = null),
-            ),
+          if (!ChatLocks.instance.isReady)
+            ColoredBox(color: colors.background)
+          else if (_covered)
+            LockedCover(service: widget.service, chatId: widget.conversationId),
         ],
       ),
+    );
+  }
+
+  Widget _page(AppColors colors, Conversation? conversation) {
+    final typing = conversation?.typingNow(_myId) ?? const <String>[];
+    final otherId = conversation == null || conversation.isGroup
+        ? null
+        : conversation.othersThan(_myId).first;
+    final blockedName = widget.service.blocked.value[otherId];
+    return Column(
+      children: [
+        OfflineBar(widget.service),
+        if (conversation != null &&
+            conversation.isGroup &&
+            (conversation.call?.isLive ?? false) &&
+            widget.service.calls != null)
+          _callBanner(conversation, conversation.call!),
+        Expanded(
+          child: ListenableBuilder(
+            listenable: Wallpapers.instance,
+            builder: (context, child) => ChatWallpaper(
+              theme: ChatTheme.byId(conversation?.themeId ?? ''),
+              own: Wallpapers.instance.of(widget.conversationId),
+              child: child!,
+            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                _body(colors),
+                Positioned(right: 14, bottom: 14, child: _toLatest(colors)),
+              ],
+            ),
+          ),
+        ),
+        if (typing.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+            child: Row(
+              children: [
+                const TypingDots(),
+                if (conversation!.isGroup) ...[
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: EmojiText(typing.map(_nameOf).join(', '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style:
+                            TextStyle(fontSize: 13, color: colors.secondary)),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        _scheduledBar(colors),
+        if (blockedName != null)
+          _blockedBar(colors, otherId!, blockedName)
+        else
+          Composer(
+            draft: Drafts.instance.of(widget.conversationId),
+            onGames: conversation == null
+                ? null
+                : () {
+                    _focus.unfocus();
+                    openGames(context, widget.service, conversation);
+                  },
+            onSchedule: _schedule,
+            people: [
+              if (conversation != null && conversation.isGroup)
+                for (final id in conversation.othersThan(_myId))
+                  mentionName(conversation.names[id] ?? ''),
+            ],
+            onDraft: (text) =>
+                Drafts.instance.save(widget.conversationId, text),
+            focusNode: _focus,
+            onSend: _send,
+            onTyping: _typing,
+            replyName: _replyTo == null ? null : _nameOf(_replyTo!.senderId),
+            replyText: _replyTo?.preview,
+            onCancelReply: () => setState(() => _replyTo = null),
+            editing: _editing,
+            onCancelEdit: () => setState(() => _editing = null),
+          ),
+      ],
     );
   }
 
@@ -629,8 +997,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     if (messages.isEmpty) {
       return Center(
-        child: EmojiText('Say hello 👋',
-            style: TextStyle(color: colors.secondary, fontSize: 16)),
+        child: _onWall(
+            colors,
+            EmojiText('Say hello 👋',
+                style: TextStyle(color: colors.secondary, fontSize: 16))),
       );
     }
     final lastMine =
@@ -655,6 +1025,61 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     return PullToRefresh(onRefresh: widget.service.refresh, child: list);
   }
 
+  Widget _bubble(List<Message> messages, int i,
+      {required bool isMine, required bool showTail}) {
+    final message = messages[i];
+    MessageBubble bubble({VoidCallback? onHold}) => MessageBubble(
+          message: message,
+          isMine: isMine,
+          showTail: showTail,
+          theme: ChatTheme.byId(_conversation!.themeId),
+          loadVoice: () =>
+              widget.service.loadVoice(widget.conversationId, message),
+          replyName: message.replySenderId == null
+              ? null
+              : _nameOf(message.replySenderId!),
+          isGroup: _conversation!.isGroup,
+          game: _gameActions(messages, message),
+          names: _names,
+          playCard: message.play == null
+              ? null
+              : PlayCard(
+                  play: message.play!,
+                  watch: () => widget.service.games
+                      .watch(widget.conversationId, message.play!.id),
+                  myId: _myId,
+                  nameOf: _nameOf,
+                  onOpen: () => openPlay(
+                      context, widget.service, _conversation!, message.play!),
+                ),
+          myId: _myId,
+          onVote: (option) =>
+              _run(widget.service.vote(widget.conversationId, message, option)),
+          onDoubleTap:
+              message.unsent || onHold == null ? null : () => _heart(message),
+          onOpenOnce:
+              !message.isOnce || isMine || message.openedBy.contains(_myId)
+                  ? null
+                  : () => _openOnce(message),
+          onLongPress: onHold,
+          onImageTap:
+              message.image == null ? null : () => _viewImage(message.image!),
+        );
+    // The context of the bubble itself, to know where it is on the screen.
+    return Builder(
+      builder: (context) => bubble(
+        onHold: message.unsent
+            ? null
+            : () {
+                final box = context.findRenderObject()! as RenderBox;
+                _showActions(message, i == 0,
+                    place: box.localToGlobal(Offset.zero) & box.size,
+                    bubble: bubble());
+              },
+      ),
+    );
+  }
+
   bool _farApart(Message newer, Message older) =>
       newer.sentAt.difference(older.sentAt) > const Duration(hours: 1);
 
@@ -670,9 +1095,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (message.isNotice) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 8),
-        child: EmojiText('${_nameOf(message.senderId)} ${message.text}',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, color: colors.secondary)),
+        child: Center(
+          child: _onWall(
+              colors,
+              EmojiText('${_nameOf(message.senderId)} ${message.text}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: colors.secondary))),
+        ),
       );
     }
     final startsRun =
@@ -691,20 +1120,29 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (showTime)
           Padding(
             padding: const EdgeInsets.only(top: 14, bottom: 8),
-            child: Text(
-              '${dayLabel(message.sentAt)} ${clock(message.sentAt)}',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: colors.secondary),
+            child: Center(
+              child: _onWall(
+                colors,
+                Text(
+                  '${dayLabel(message.sentAt)} ${clock(message.sentAt)}',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: colors.secondary),
+                ),
+              ),
             ),
           ),
         if (isGroup && !isMine && startsRun)
           Padding(
             padding: const EdgeInsets.fromLTRB(60, 6, 16, 2),
-            child: EmojiText(_conversation!.nameOf(message.senderId),
-                style: TextStyle(fontSize: 12, color: colors.secondary)),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: _onWall(
+                  colors,
+                  Text(_conversation!.nameOf(message.senderId),
+                      style: TextStyle(fontSize: 12, color: colors.secondary))),
+            ),
           ),
         SwipeToReply(
           onReply: message.unsent ? null : () => _reply(message),
@@ -733,28 +1171,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     animate: isNew,
                     alignment:
                         isMine ? Alignment.bottomRight : Alignment.bottomLeft,
-                    child: MessageBubble(
-                      message: message,
-                      isMine: isMine,
-                      showTail: endsRun,
-                      theme: ChatTheme.byId(_conversation!.themeId),
-                      loadVoice: () => widget.service
-                          .loadVoice(widget.conversationId, message),
-                      replyName: message.replySenderId == null
-                          ? null
-                          : _nameOf(message.replySenderId!),
-                      onDoubleTap:
-                          message.unsent ? null : () => _heart(message),
-                      onLongPress: message.unsent
-                          ? null
-                          : () => _showActions(message, i == 0),
-                      myId: _myId,
-                      onVote: (option) => _run(widget.service
-                          .vote(widget.conversationId, message, option)),
-                      onImageTap: message.image == null
-                          ? null
-                          : () => showPhoto(context, message.image!),
-                    ),
+                    child:
+                        _bubble(messages, i, isMine: isMine, showTail: endsRun),
                   ),
                 ),
               ],
@@ -764,13 +1182,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (showStatus && !message.unsent)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 18, 6),
-            child: Text(
-              _status(message),
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: colors.secondary),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: _onWall(
+                colors,
+                Text(
+                  _status(message),
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: colors.secondary),
+                ),
+              ),
             ),
           ),
       ],

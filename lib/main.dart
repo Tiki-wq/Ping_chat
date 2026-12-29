@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 
 import 'alerts.dart';
 import 'appearance.dart';
+import 'chat_locks.dart';
 import 'config.dart';
+import 'data_saver.dart';
 import 'drafts.dart';
 import 'firebase_options.dart';
 import 'models.dart';
@@ -17,6 +19,7 @@ import 'screens/splash_screen.dart';
 import 'services/chat_service.dart';
 import 'services/demo_chat_service.dart';
 import 'services/firebase_chat_service.dart';
+import 'services/screen_watch.dart';
 import 'sounds.dart';
 import 'theme.dart';
 import 'wallpapers.dart';
@@ -39,7 +42,10 @@ class PingStart extends StatefulWidget {
       Appearance.instance.load(),
       Wallpapers.instance.load(),
       Alerts.instance.load(),
+      DataSaver.instance.load(),
     ]);
+    // In case Ping was closed while a view once photo was open.
+    ScreenWatch.instance.protect(false).ignore();
     if (!useFirebase) return DemoChatService();
     if (Firebase.apps.isEmpty) {
       await Firebase.initializeApp(
@@ -113,6 +119,7 @@ class _PingAppState extends State<PingApp> with WidgetsBindingObserver {
       if (user != null) return;
       OngoingCall.instance.end();
       Drafts.instance.clear();
+      ChatLocks.instance.lock();
     }, onError: (Object _) {});
   }
 

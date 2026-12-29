@@ -1,5 +1,9 @@
 import 'dart:typed_data';
 
+import 'nicknames.dart';
+import 'truth_or_dare.dart';
+import 'games/match.dart';
+
 class AppUser {
   const AppUser({
     required this.id,
@@ -12,6 +16,7 @@ class AppUser {
     this.banner = 0,
     this.note = '',
     this.noteAt,
+    this.birthday = '',
   });
 
   final String id;
@@ -33,6 +38,19 @@ class AppUser {
   final String note;
   final DateTime? noteAt;
 
+  /// Month and day, such as "07-24", or nothing. Never the year.
+  final String birthday;
+
+  bool hasBirthdayOn(DateTime day) {
+    if (birthday.isEmpty) return false;
+    final date = '${'${day.month}'.padLeft(2, '0')}-'
+        '${'${day.day}'.padLeft(2, '0')}';
+    // In most years there is no 29 February.
+    final isLeap = DateTime(day.year, 2, 29).month == 2;
+    return birthday == date ||
+        (birthday == '02-29' && date == '02-28' && !isLeap);
+  }
+
   static const noteLasts = Duration(hours: 24);
 
   /// The note, or nothing once a day has passed.
@@ -50,6 +68,7 @@ class AppUser {
     int? banner,
     String? note,
     DateTime? noteAt,
+    String? birthday,
   }) =>
       AppUser(
         id: id,
@@ -59,6 +78,7 @@ class AppUser {
         photo: photo == null ? this.photo : photo(),
         note: note ?? this.note,
         noteAt: noteAt ?? this.noteAt,
+        birthday: birthday ?? this.birthday,
         hidesSeen: hidesSeen ?? this.hidesSeen,
         hidesFriends: hidesFriends ?? this.hidesFriends,
         banner: banner ?? this.banner,
@@ -176,6 +196,38 @@ class Poll {
 
   final String question;
   final List<String> options;
+}
+
+/// An invitation. People answer with a vote, like in a poll.
+class Event {
+  const Event({required this.title, required this.at, this.place = ''});
+
+  static const answers = ['Going', 'Maybe', 'Can’t go'];
+
+  final String title;
+  final String place;
+  final DateTime at;
+}
+
+/// A message you kept for later.
+class SavedMessage {
+  const SavedMessage({
+    required this.id,
+    required this.conversationId,
+    required this.from,
+    required this.chat,
+    required this.text,
+    required this.at,
+  });
+
+  final String id;
+  final String conversationId;
+
+  /// The names of who wrote it, and of the chat.
+  final String from;
+  final String chat;
+  final String text;
+  final DateTime at;
 }
 
 enum FriendState { none, asked, askedMe, friends }
@@ -306,7 +358,11 @@ class Conversation {
   bool isChatWith(String userId) =>
       !isGroup && lastText.isNotEmpty && members.contains(userId);
 
-  String nameOf(String userId) => names[userId] ?? 'Someone';
+  /// The name you gave them, or the one on their profile.
+  String nameOf(String userId) =>
+      Nicknames.instance.value[userId] ?? names[userId] ?? 'Someone';
+
+  String shortNameOf(String userId) => shortName(userId, nameOf(userId));
 
   String titleFor(String myId) {
     if (isGroup && title.isNotEmpty) return title;
@@ -406,7 +462,11 @@ class Draft {
     this.voice,
     this.replyTo,
     this.poll,
+    this.event,
+    this.play,
     this.isNotice = false,
+    this.isOnce = false,
+    this.game,
   });
 
   /// A line in the middle of the chat, such as "changed the chat theme".
@@ -419,15 +479,41 @@ class Draft {
   final VoiceRecording? voice;
   final Message? replyTo;
   final Poll? poll;
+  final Event? event;
+  final PlayInfo? play;
   final bool isNotice;
 
-  String get preview => previewOf(
+  /// The photo can be opened one time only.
+  final bool isOnce;
+  final GameCard? game;
+
+  /// The same message as an answer to another one.
+  Draft inReplyTo(Message? message) => Draft(
       text: text,
-      hasImage: image != null,
-      hasSticker: sticker != null,
-      hasGif: gif != null,
-      hasVoice: voice != null,
-      poll: poll);
+      image: image,
+      sticker: sticker,
+      gif: gif,
+      voice: voice,
+      poll: poll,
+      event: event,
+      play: play,
+      isNotice: isNotice,
+      isOnce: isOnce,
+      game: game,
+      replyTo: message);
+
+  String get preview =>
+      game?.previewOf(text) ??
+      previewOf(
+          text: text,
+          hasImage: image != null,
+          isOnce: isOnce,
+          hasSticker: sticker != null,
+          hasGif: gif != null,
+          hasVoice: voice != null,
+          poll: poll,
+          event: event,
+          play: play);
 }
 
 String previewOf({
@@ -437,9 +523,15 @@ String previewOf({
   required bool hasGif,
   required bool hasVoice,
   Poll? poll,
+  bool isOnce = false,
+  Event? event,
+  PlayInfo? play,
 }) {
+  if (play != null) return '${play.kind.emoji} ${play.kind.title}';
+  if (event != null) return '📅 ${event.title}';
   if (poll != null) return '📊 ${poll.question}';
   if (text.isNotEmpty) return text;
+  if (isOnce) return 'View once photo';
   if (hasImage) return 'Photo';
   if (hasSticker) return 'Sticker';
   if (hasGif) return 'GIF';
@@ -461,11 +553,16 @@ class Message {
     this.reactions = const {},
     this.poll,
     this.votes = const {},
+    this.event,
+    this.play,
     this.isNotice = false,
     this.isEdited = false,
     this.unsent = false,
     this.pending = false,
     this.expiresAt,
+    this.isOnce = false,
+    this.openedBy = const {},
+    this.game,
   });
 
   final String id;
@@ -487,12 +584,22 @@ class Message {
 
   /// Which answer each person chose, by user id.
   final Map<String, int> votes;
+  final Event? event;
+  final PlayInfo? play;
   final bool isNotice;
   final bool isEdited;
   final bool unsent;
 
   /// True until the server has confirmed the message.
   final bool pending;
+
+  /// A photo that each person can open one time. It is saved apart from the
+  /// message and deleted once everybody has opened it.
+  final bool isOnce;
+  final Set<String> openedBy;
+
+  /// Set for the cards of Truth or dare.
+  final GameCard? game;
 
   /// When a disappearing message goes away.
   final DateTime? expiresAt;
@@ -506,23 +613,41 @@ class Message {
       !isNotice &&
       !pending &&
       text.isNotEmpty &&
+      game == null &&
       DateTime.now().difference(sentAt) < editFor;
 
   String get preview => unsent
       ? 'Message unsent'
-      : previewOf(
-          text: text,
-          hasImage: image != null,
-          hasSticker: sticker != null,
-          hasGif: gif != null,
-          hasVoice: voice != null,
-          poll: poll);
+      : game?.previewOf(text) ??
+          previewOf(
+              text: text,
+              hasImage: image != null,
+              isOnce: isOnce,
+              hasSticker: sticker != null,
+              hasGif: gif != null,
+              hasVoice: voice != null,
+              poll: poll,
+              event: event,
+              play: play);
 
   Message withVotes(Map<String, int> value) =>
       _with(text: text, reactions: reactions, isEdited: isEdited, votes: value);
 
   Message withReactions(Map<String, String> value) =>
       _with(text: text, reactions: value, isEdited: isEdited);
+
+  Message withOpened(String userId) => Message(
+        id: id,
+        senderId: senderId,
+        sentAt: sentAt,
+        text: text,
+        replyText: replyText,
+        replySenderId: replySenderId,
+        reactions: reactions,
+        expiresAt: expiresAt,
+        isOnce: isOnce,
+        openedBy: {...openedBy, userId},
+      );
 
   Message withText(String value) =>
       _with(text: value, reactions: reactions, isEdited: true);
@@ -547,11 +672,16 @@ class Message {
         reactions: reactions,
         poll: poll,
         votes: votes ?? this.votes,
+        event: event,
+        play: play,
         isNotice: isNotice,
         isEdited: isEdited,
         unsent: unsent,
         pending: pending,
         expiresAt: expiresAt,
+        game: game,
+        isOnce: isOnce,
+        openedBy: openedBy,
       );
 
   Message asUnsent() => Message(

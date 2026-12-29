@@ -5,8 +5,10 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 
-import '../call_config.dart';
+import '../data_saver.dart';
+import 'call_media.dart';
 import 'call_service.dart';
+import 'relay.dart';
 
 /// Emojis you can send during a call. Anything else is ignored.
 const callReactions = ['❤️', '😂', '👏', '🔥', '👍', '😮'];
@@ -80,6 +82,10 @@ class CallSession extends ChangeNotifier {
   String? _callId;
   rtc.RTCPeerConnection? _peer;
   rtc.MediaStream? _localStream;
+
+  /// Why your camera is off although you did not turn it off.
+  String? cameraProblem;
+  bool _retrying = false;
   StreamSubscription<Call?>? _callSub;
   StreamSubscription<Map<String, dynamic>>? _candidateSub;
   Timer? _ringTimer;
@@ -106,6 +112,7 @@ class CallSession extends ChangeNotifier {
 
   /// Closes an incoming call if the caller gives up before it is answered.
   void watchIncoming() {
+    Relay.instance.servers().ignore(); // Ready by the time you answer.
     _watch();
     // The caller's phone may have died, and then nobody else would stop it.
     _ringTimer =
@@ -152,6 +159,7 @@ class CallSession extends ChangeNotifier {
         final offer = _incoming!.offer!;
         await _peer!.setRemoteDescription(rtc.RTCSessionDescription(
             offer['sdp'] as String?, offer['type'] as String?));
+        if (video && _videoSender == null) await _keepRoomForCamera();
         final answer = await _peer!.createAnswer({});
         await _peer!.setLocalDescription(answer);
         if (isOver) return;
@@ -198,29 +206,33 @@ class CallSession extends ChangeNotifier {
               : 'Allow the microphone${video ? ' and camera' : ''} to call.')
           : text.contains('NotFound')
               ? 'No microphone${video ? ' or camera' : ''} found.'
-              : e is TimeoutException || text.contains('unavailable')
-                  ? 'No connection. Please try again.'
-                  : 'The call could not start. Please try again.';
+              : CallMedia.isInUse(e)
+                  ? 'Another app is using your microphone${video ? ' or camera' : ''}.'
+                  : e is TimeoutException || text.contains('unavailable')
+                      ? 'No connection. Please try again.'
+                      : 'The call could not start. Please try again.';
       await _finish('ended');
     }
   }
 
   Future<void> _prepare() async {
+    final servers = Relay.instance.servers();
     await localView.initialize();
     await remoteView.initialize();
     _viewsReady = true;
-    final stream = await rtc.navigator.mediaDevices.getUserMedia({
-      'audio': true,
-      'video': video ? {'facingMode': 'user'} : false,
-    });
+    final media =
+        await CallMedia.open(video: video, camera: DataSaver.instance.camera);
+    final stream = media.stream;
     if (isOver) {
       _stop(stream); // Hung up while the permission box was open.
       return;
     }
     _localStream = stream;
-    if (video) localView.srcObject = stream;
+    cameraProblem = media.cameraProblem;
+    if (cameraProblem != null) cameraOff = true;
+    if (video && cameraProblem == null) localView.srcObject = stream;
 
-    final peer = await rtc.createPeerConnection({'iceServers': iceServers});
+    final peer = await rtc.createPeerConnection({'iceServers': await servers});
     if (isOver) {
       await peer.close();
       return;
@@ -238,8 +250,16 @@ class CallSession extends ChangeNotifier {
       _sent.add(sending);
     };
     peer.onTrack = (event) {
-      if (isOver || event.streams.isEmpty) return;
-      remoteView.srcObject = event.streams.first;
+      if (isOver) return;
+      final shown = remoteView.srcObject;
+      if (event.streams.isNotEmpty) {
+        remoteView.srcObject = event.streams.first;
+      } else if (shown != null && event.track.kind == 'video') {
+        // Room kept for a camera that can still be turned on later.
+        shown.addTrack(event.track).then((_) {
+          if (!isOver) remoteView.srcObject = shown;
+        }).ignore();
+      }
       _changed();
     };
     peer.onDataChannel = _useChannel;
@@ -266,8 +286,29 @@ class CallSession extends ChangeNotifier {
       final sender = await peer.addTrack(track, stream);
       track.kind == 'video' ? _videoSender = sender : _audioSender = sender;
     }
+    // Without a camera, there must still be room for the other one's picture.
+    if (video && _videoSender == null && _incoming == null) {
+      final place = await peer.addTransceiver(
+          kind: rtc.RTCRtpMediaType.RTCRtpMediaTypeVideo,
+          init: rtc.RTCRtpTransceiverInit(
+              direction: rtc.TransceiverDirection.SendRecv, streams: [stream]));
+      _videoSender = place.sender;
+    }
     if (video && !kIsWeb) await setSpeaker(true);
     _changed();
+  }
+
+  /// So that the camera can be turned on during the call after all.
+  Future<void> _keepRoomForCamera() async {
+    try {
+      for (final place in await _peer!.getTransceivers()) {
+        if (place.receiver.track?.kind != 'video') continue;
+        await place.setDirection(rtc.TransceiverDirection.SendRecv);
+        _videoSender = place.sender;
+      }
+    } catch (_) {
+      // The call works without it.
+    }
   }
 
   void _watch() {
@@ -454,7 +495,7 @@ class CallSession extends ChangeNotifier {
     sharingScreen = false;
     final camera = _localStream?.getVideoTracks() ?? const [];
     try {
-      if (camera.isNotEmpty) await _videoSender?.replaceTrack(camera.first);
+      await _videoSender?.replaceTrack(camera.isEmpty ? null : camera.first);
     } catch (_) {}
     _stop(screen);
     if (isOver) return;
@@ -494,12 +535,52 @@ class CallSession extends ChangeNotifier {
   }
 
   void toggleCamera() {
+    if (cameraProblem != null) {
+      _retryCamera().ignore();
+      return;
+    }
     cameraOff = !cameraOff;
     for (final track in _localStream?.getVideoTracks() ?? const []) {
       track.enabled = !cameraOff;
     }
     _sendState();
     _changed();
+  }
+
+  /// It may be allowed or free by now.
+  Future<void> _retryCamera() async {
+    final sender = _videoSender;
+    final stream = _localStream;
+    if (_retrying || sender == null || stream == null) return;
+    _retrying = true;
+    rtc.MediaStream? fresh;
+    try {
+      fresh = await rtc.navigator.mediaDevices.getUserMedia({
+        'audio': false,
+        'video': {'facingMode': 'user'},
+      });
+      if (isOver) {
+        _stop(fresh);
+        return;
+      }
+      final track = fresh.getVideoTracks().first;
+      if (!sharingScreen) await sender.replaceTrack(track);
+      await stream.addTrack(track);
+      if (isOver) {
+        _stop(fresh);
+        return;
+      }
+      localView.srcObject = stream;
+      cameraProblem = null;
+      cameraOff = false;
+      _sendState();
+    } catch (e) {
+      if (fresh != null) _stop(fresh);
+      cameraProblem = CallMedia.cameraText(e);
+    } finally {
+      _retrying = false;
+      _changed();
+    }
   }
 
   Future<void> flipCamera() async {

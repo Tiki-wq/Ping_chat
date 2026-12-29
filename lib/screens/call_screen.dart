@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart'
     show RTCVideoView, RTCVideoViewObjectFit;
 
+import '../nicknames.dart';
 import '../ongoing_call.dart';
 import '../services/call_service.dart';
 import '../services/call_session.dart';
@@ -139,6 +140,7 @@ class _CallScreenState extends State<CallScreen> {
               'screen',
               _call.sharingScreen ? 'Stop sharing screen' : 'Share my screen',
               CupertinoIcons.rectangle_on_rectangle),
+        const MenuItem('games', 'Play a game', CupertinoIcons.game_controller),
         const MenuItem(
             'sound', 'Speaker and microphone', CupertinoIcons.speaker_2),
       ],
@@ -146,6 +148,10 @@ class _CallScreenState extends State<CallScreen> {
     if (!mounted || _call.isOver) return;
     if (choice == 'fill') setState(() => _fill = !_fill);
     if (choice == 'sound') _sound();
+    if (choice == 'games') {
+      OngoingCall.instance
+          .openGames(([widget.calls.me.id, widget.userId]..sort()).join('_'));
+    }
     if (choice == 'screen' && !await _call.toggleScreen() && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('Your screen was not shared. Phones and some browsers '
@@ -405,6 +411,7 @@ class _CallScreenState extends State<CallScreen> {
     if (_call.phase != CallPhase.connected) return null;
     final first = widget.name.split(' ').first;
     if (_call.sharingScreen) return 'You are sharing your screen';
+    if (_call.cameraProblem != null) return _call.cameraProblem;
     if (_call.volume == 0) return 'Sound is off';
     if (_call.otherSharing) return '$first is sharing their screen';
     if (_call.otherMuted) return '$first is muted';
@@ -648,7 +655,8 @@ class _IncomingCallState extends State<IncomingCall> {
   Widget build(BuildContext context) => CallScreen(
         calls: widget.calls,
         session: _session,
-        name: widget.call.callerName,
+        name: Nicknames.instance.value[widget.call.callerId] ??
+            widget.call.callerName,
         userId: widget.call.callerId,
       );
 }

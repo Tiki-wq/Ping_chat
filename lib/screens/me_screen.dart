@@ -3,17 +3,27 @@ import 'package:flutter/material.dart';
 
 import '../alerts.dart';
 import '../appearance.dart';
+import '../chat_locks.dart';
+import '../data_saver.dart';
 import '../models.dart';
+import 'saved_screen.dart';
 import '../ongoing_call.dart';
 import '../services/chat_service.dart';
+import '../services/install.dart';
+import '../services/install_way.dart';
+import '../services/push.dart';
 import '../sounds.dart';
 import '../theme.dart';
+import '../widgets/add_to_home.dart';
 import '../widgets/menu.dart';
 import '../widgets/person_tile.dart';
 import '../widgets/photo_picker.dart';
+import '../widgets/pin_pad.dart';
 import '../widgets/settings_list.dart';
 import 'appearance_screen.dart';
 import 'edit_profile_screen.dart';
+import 'feedback_screen.dart';
+import 'hidden_chats_screen.dart';
 import 'people_screen.dart';
 import 'privacy_screen.dart';
 import 'profile_screen.dart';
@@ -35,6 +45,29 @@ class _MeScreenState extends State<MeScreen> {
   /// Kept through signing out, while this screen is on its way off.
   late AppUser _lastMe = widget.service.me!;
   AppUser get _me => _lastMe = widget.service.me ?? _lastMe;
+
+  /// Null for everyone but the maker of Ping.
+  int? _feedback;
+
+  @override
+  void initState() {
+    super.initState();
+    _countFeedback();
+  }
+
+  Future<void> _countFeedback() async {
+    try {
+      final open = await widget.service.openFeedback();
+      if (mounted) setState(() => _feedback = open);
+    } catch (_) {
+      // Then the row is not there.
+    }
+  }
+
+  Future<void> _openFeedback() async {
+    await _push(FeedbackScreen(service: widget.service));
+    await _countFeedback();
+  }
 
   Future<void> _push(Widget screen, {bool full = false}) async {
     await Navigator.of(context).push(CupertinoPageRoute<void>(
@@ -76,6 +109,14 @@ class _MeScreenState extends State<MeScreen> {
     }
   }
 
+  Future<void> _openHidden() async {
+    ChatLocks.instance.start(widget.service);
+    if (!await askForPin(context, widget.service) || !mounted) return;
+    ChatLocks.instance.openHidden();
+    await _push(HiddenChatsScreen(service: widget.service));
+    ChatLocks.instance.lock();
+  }
+
   Future<void> _signOut() async {
     final sure = await confirm(context,
         title: 'Sign out?',
@@ -90,7 +131,7 @@ class _MeScreenState extends State<MeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 28),
+        padding: const EdgeInsets.only(bottom: 84),
         children: [
           ProfileTop(
             user: _me,
@@ -138,7 +179,9 @@ class _MeScreenState extends State<MeScreen> {
               );
             },
           ),
-          SettingsGroup(
+          ListenableBuilder(
+            listenable: Listenable.merge([Push.instance, Install.instance]),
+            builder: (context, _) => SettingsGroup(
               title: 'Look and sound',
               rows: [
                 SettingsRow(
@@ -160,7 +203,15 @@ class _MeScreenState extends State<MeScreen> {
                     setState(() {});
                   },
                 ),
-                if (Alerts.instance.isAvailable)
+                if (Push.instance.state != PushState.unavailable)
+                  SettingsRow(
+                    icon: CupertinoIcons.bell_fill,
+                    color: const Color(0xFFD4303A),
+                    label: 'Notifications',
+                    isOn: Push.instance.state == PushState.on,
+                    onChanged: (_) => changeNotifications(context),
+                  )
+                else if (Alerts.instance.isAvailable)
                   SettingsRow(
                     icon: CupertinoIcons.bell_fill,
                     color: const Color(0xFFD4303A),
@@ -168,11 +219,44 @@ class _MeScreenState extends State<MeScreen> {
                     isOn: Alerts.instance.isOn,
                     onChanged: _setAlerts,
                   ),
+                if (Install.instance.way != InstallWay.none)
+                  SettingsRow(
+                    icon: CupertinoIcons.plus_app_fill,
+                    color: const Color(0xFF2F6BFF),
+                    label: 'Add to Home Screen',
+                    onTap: () => addToHomeScreen(context),
+                  ),
               ],
-              note: Alerts.instance.isAvailable
+              note: Push.instance.state == PushState.unavailable &&
+                      Alerts.instance.isAvailable
                   ? 'Notifications come in while Ping is open in another tab or '
                       'window.'
-                  : null),
+                  : null,
+            ),
+          ),
+          SettingsGroup(
+            title: 'Chats and data',
+            note: 'Data saver sends smaller photos, waits for a tap before it '
+                'loads GIFs, and uses less for video calls.',
+            rows: [
+              SettingsRow(
+                icon: CupertinoIcons.bookmark_fill,
+                color: const Color(0xFFC2500F),
+                label: 'Saved messages',
+                onTap: () => _push(SavedScreen(service: widget.service)),
+              ),
+              SettingsRow(
+                icon: CupertinoIcons.antenna_radiowaves_left_right,
+                color: const Color(0xFF0B7F8C),
+                label: 'Data saver',
+                isOn: DataSaver.instance.isOn,
+                onChanged: (value) {
+                  DataSaver.instance.setOn(value);
+                  setState(() {});
+                },
+              ),
+            ],
+          ),
           SettingsGroup(title: 'Account', rows: [
             SettingsRow(
               icon: CupertinoIcons.lock_fill,
@@ -180,6 +264,20 @@ class _MeScreenState extends State<MeScreen> {
               label: 'Privacy and account',
               onTap: () => _push(PrivacyScreen(service: widget.service)),
             ),
+            SettingsRow(
+              icon: CupertinoIcons.eye_slash_fill,
+              color: const Color(0xFF5A6072),
+              label: 'Hidden chats',
+              onTap: _openHidden,
+            ),
+            if (_feedback != null)
+              SettingsRow(
+                icon: CupertinoIcons.text_bubble_fill,
+                color: const Color(0xFF2F6BFF),
+                label: 'Feedback',
+                value: _feedback == 0 ? null : '$_feedback',
+                onTap: _openFeedback,
+              ),
             SettingsRow(
               icon: CupertinoIcons.square_arrow_right,
               color: AppColors.danger,
