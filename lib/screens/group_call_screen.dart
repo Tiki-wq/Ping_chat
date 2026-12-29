@@ -257,6 +257,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           .join(', ');
       return 'Could not connect to $names. Try another network.';
     }
+    if (_call.cameraProblem != null) return _call.cameraProblem!;
     final others = _call.peers.length;
     return others == 0 ? 'Waiting for others to join' : '${others + 1} people';
   }
