@@ -28,6 +28,8 @@ Future<void> showMessageActions(
   VoidCallback? onEdit,
   VoidCallback? onForward,
   VoidCallback? onReport,
+  VoidCallback? onSave,
+  VoidCallback? onTranslate,
 }) {
   HapticFeedback.mediumImpact();
   return showGeneralDialog<void>(
@@ -58,6 +60,9 @@ Future<void> showMessageActions(
             () => Clipboard.setData(ClipboardData(text: message.text)),
             false
           ),
+        if (onTranslate != null)
+          (CupertinoIcons.globe, 'Say it in English', onTranslate, false),
+        if (onSave != null) (CupertinoIcons.bookmark, 'Save', onSave, false),
         if (onForward != null)
           (
             CupertinoIcons.arrowshape_turn_up_right,

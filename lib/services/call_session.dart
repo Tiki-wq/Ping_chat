@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 
+import '../data_saver.dart';
 import 'call_media.dart';
 import 'call_service.dart';
 import 'relay.dart';
@@ -219,7 +220,8 @@ class CallSession extends ChangeNotifier {
     await localView.initialize();
     await remoteView.initialize();
     _viewsReady = true;
-    final media = await CallMedia.open(video: video);
+    final media =
+        await CallMedia.open(video: video, camera: DataSaver.instance.camera);
     final stream = media.stream;
     if (isOver) {
       _stop(stream); // Hung up while the permission box was open.

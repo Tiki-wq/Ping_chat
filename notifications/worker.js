@@ -176,12 +176,23 @@ async function read(path, token, env, only = []) {
 
 const isId = (value) => typeof value === 'string' && /^[\w-]{1,200}$/.test(value);
 
+const PLAYS = {
+  whot: '🃏 Whot',
+  ludo: '🎲 Ludo',
+  trivia: '🇳🇬 Naija trivia',
+  song: '🎧 Guess the song',
+  charades: '🎭 Pidgin charades',
+  debate: '🍛 Jollof debate',
+};
+
 function describe(m) {
   if (m.expiresAt) return 'Disappearing message';
   if (m.game) {
     if (m.game.step === 'ask') return 'Truth or dare?';
     return `${m.game.step === 'dare' ? 'Dare' : 'Truth'}: ${m.text}`;
   }
+  if (m.play) return PLAYS[m.play.kind] ?? '🎮 A game';
+  if (m.event) return `📅 ${m.event.title}`;
   if (m.poll) return `Poll: ${m.poll.question}`;
   if (m.text) return m.text;
   if (m.once) return 'View once photo';
@@ -212,7 +223,7 @@ async function notify(body, me, token, env) {
       // Not the picture, which can be large.
       read(`conversations/${body.chat}/messages/${body.message}`, token, env,
         ['senderId', 'text', 'sentAt', 'once', 'sticker', 'gif.url', 'voice.ms', 'game',
-          'notice', 'unsent', 'expiresAt', 'poll.question']),
+          'notice', 'unsent', 'expiresAt', 'poll.question', 'event.title', 'play.kind']),
     ]);
     if (sent.senderId !== me || sent.unsent || Date.now() - sent.sentAt > 10 * 60e3) {
       throw new Refused(403, 'Nothing to announce.');

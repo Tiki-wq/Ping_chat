@@ -12,7 +12,8 @@ class CallMedia {
   /// Opens both. A camera that is blocked or in use must not end the call, so
   /// then only the microphone is used. Throws if that fails too.
   static Future<CallMedia> open(
-      {required bool video, Map<String, dynamic> size = const {}}) async {
+      {required bool video,
+      Map<String, dynamic> camera = const {'facingMode': 'user'}}) async {
     final devices = rtc.navigator.mediaDevices;
     if (!video) {
       return CallMedia(
@@ -21,7 +22,7 @@ class CallMedia {
     try {
       return CallMedia(await devices.getUserMedia({
         'audio': true,
-        'video': {'facingMode': 'user', ...size},
+        'video': camera,
       }));
     } catch (problem) {
       try {

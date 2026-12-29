@@ -3,7 +3,10 @@ import 'package:flutter/material.dart';
 
 import '../alerts.dart';
 import '../appearance.dart';
+import '../chat_locks.dart';
+import '../data_saver.dart';
 import '../models.dart';
+import 'saved_screen.dart';
 import '../ongoing_call.dart';
 import '../services/chat_service.dart';
 import '../services/install.dart';
@@ -15,13 +18,13 @@ import '../widgets/add_to_home.dart';
 import '../widgets/menu.dart';
 import '../widgets/person_tile.dart';
 import '../widgets/photo_picker.dart';
+import '../widgets/pin_pad.dart';
 import '../widgets/settings_list.dart';
 import 'appearance_screen.dart';
 import 'edit_profile_screen.dart';
 import 'feedback_screen.dart';
 import 'hidden_chats_screen.dart';
 import 'people_screen.dart';
-import 'pin_screen.dart';
 import 'privacy_screen.dart';
 import 'profile_screen.dart';
 
@@ -107,8 +110,11 @@ class _MeScreenState extends State<MeScreen> {
   }
 
   Future<void> _openHidden() async {
-    if (!await unlockHidden(context, widget.service) || !mounted) return;
+    ChatLocks.instance.start(widget.service);
+    if (!await askForPin(context, widget.service) || !mounted) return;
+    ChatLocks.instance.openHidden();
     await _push(HiddenChatsScreen(service: widget.service));
+    ChatLocks.instance.lock();
   }
 
   Future<void> _signOut() async {
@@ -227,6 +233,29 @@ class _MeScreenState extends State<MeScreen> {
                       'window.'
                   : null,
             ),
+          ),
+          SettingsGroup(
+            title: 'Chats and data',
+            note: 'Data saver sends smaller photos, waits for a tap before it '
+                'loads GIFs, and uses less for video calls.',
+            rows: [
+              SettingsRow(
+                icon: CupertinoIcons.bookmark_fill,
+                color: const Color(0xFFC2500F),
+                label: 'Saved messages',
+                onTap: () => _push(SavedScreen(service: widget.service)),
+              ),
+              SettingsRow(
+                icon: CupertinoIcons.antenna_radiowaves_left_right,
+                color: const Color(0xFF0B7F8C),
+                label: 'Data saver',
+                isOn: DataSaver.instance.isOn,
+                onChanged: (value) {
+                  DataSaver.instance.setOn(value);
+                  setState(() {});
+                },
+              ),
+            ],
           ),
           SettingsGroup(title: 'Account', rows: [
             SettingsRow(

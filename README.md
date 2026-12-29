@@ -42,7 +42,7 @@ For iPhone, add these to `ios/Runner/Info.plist`, or the app closes when you pic
    ```
 
    This replaces `lib/firebase_options.dart` with your own settings.
-5. Publish the rules and indexes. Friends, call history, mute and archive don't work without them:
+5. Publish the rules and indexes. Friends, call history, mute, archive, games, events, communities, birthdays and saved messages don't work without them:
 
    ```
    firebase deploy --only firestore:rules,firestore:indexes
@@ -92,6 +92,10 @@ This puts the server online and saves its address in `lib/push_config.dart`. Run
 | `lib/services/push.dart` | Turns notifications on, and opens the one you tapped |
 | `notifications/` | The Cloudflare server that sends notifications |
 | `lib/screens/` | Sign in, chat list, new chat, conversation |
+| `lib/games/` | The rules of every game and its questions, without any screens |
+| `lib/services/game_service.dart` | Saves games, one move at a time |
+| `lib/services/community_service.dart` | Communities for states, schools and more |
+| `lib/chat_locks.dart` | Hidden and locked chats, the same on all your devices |
 | `lib/widgets/` | Bubbles, message box, reactions, avatars |
 | `firestore.rules` | Who may read and change what |
 | `firestore.indexes.json` | What Firestore needs to list past calls |
@@ -109,3 +113,6 @@ firebase deploy --only hosting
 - **Encryption:** chats are private to their members, but not end-to-end encrypted. The Firebase project owner can read them.
 - **Accounts:** add password reset, account deletion, and blocking and reporting. App stores expect these.
 - **Photos:** they are stored inside Firestore and limited to 800 KB. Move them to Firebase Storage as you grow.
+- **Chat PIN:** it keeps chats away from people who hold your phone. It does not encrypt them.
+- **Games:** the cards and words of a game are saved where everyone in the chat could read them with a changed app. Don't play for money.
+- **Scheduled messages:** they are kept on the device and go out while Ping is open. Sending them with Ping closed needs a server.

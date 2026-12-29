@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../chat_locks.dart';
 import '../chat_themes.dart';
 import '../models.dart';
 import '../people.dart';
@@ -12,6 +13,7 @@ import '../widgets/emoji_text.dart';
 import '../widgets/avatar.dart';
 import '../widgets/menu.dart';
 import '../widgets/photo_picker.dart';
+import '../widgets/pin_pad.dart';
 import '../widgets/motion.dart';
 import '../widgets/safety.dart';
 import 'new_chat_screen.dart';
@@ -284,6 +286,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
   }
 
   Widget _content(AppColors colors, Conversation chat) {
+    final locks = ChatLocks.instance;
     final title = chat.titleFor(_myId);
     final theme = ChatTheme.byId(chat.themeId);
     final other = chat.isGroup ? null : chat.othersThan(_myId).first;
@@ -375,7 +378,38 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
               chat.mutedBy.contains(_myId) ? 'Turn sounds on' : 'Mute',
               () => _try(() => widget.service
                   .setMuted(chat.id, !chat.mutedBy.contains(_myId)))),
+          _row(
+              colors,
+              CupertinoIcons.archivebox,
+              chat.archivedBy.contains(_myId)
+                  ? 'Move back to chats'
+                  : 'Archive',
+              () => _try(() => widget.service
+                  .setArchived(chat.id, !chat.archivedBy.contains(_myId)))),
+          _row(
+              colors,
+              locks.isLocked(chat.id)
+                  ? CupertinoIcons.lock_open
+                  : CupertinoIcons.lock,
+              locks.isLocked(chat.id) ? 'Remove the lock' : 'Lock with a PIN',
+              () async {
+            await _try(() =>
+                toggleLocked(context, widget.service, chat, stayOpen: true));
+            if (mounted) setState(() {});
+          }),
+          _row(
+              colors,
+              locks.isHidden(chat.id)
+                  ? CupertinoIcons.eye
+                  : CupertinoIcons.eye_slash,
+              locks.isHidden(chat.id) ? 'Stop hiding' : 'Hide chat', () async {
+            await _try(() =>
+                toggleHidden(context, widget.service, chat, stayOpen: true));
+            if (mounted) setState(() {});
+          }),
         ]),
+        note('One PIN opens your locked and hidden chats, on all your '
+            'devices.'),
         if (chat.isGroup) ...[
           heading('${chat.members.length} people'),
           _box(colors, [

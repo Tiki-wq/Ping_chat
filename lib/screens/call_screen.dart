@@ -140,6 +140,7 @@ class _CallScreenState extends State<CallScreen> {
               'screen',
               _call.sharingScreen ? 'Stop sharing screen' : 'Share my screen',
               CupertinoIcons.rectangle_on_rectangle),
+        const MenuItem('games', 'Play a game', CupertinoIcons.game_controller),
         const MenuItem(
             'sound', 'Speaker and microphone', CupertinoIcons.speaker_2),
       ],
@@ -147,6 +148,10 @@ class _CallScreenState extends State<CallScreen> {
     if (!mounted || _call.isOver) return;
     if (choice == 'fill') setState(() => _fill = !_fill);
     if (choice == 'sound') _sound();
+    if (choice == 'games') {
+      OngoingCall.instance
+          .openGames(([widget.calls.me.id, widget.userId]..sort()).join('_'));
+    }
     if (choice == 'screen' && !await _call.toggleScreen() && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('Your screen was not shared. Phones and some browsers '
