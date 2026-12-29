@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 
 import 'alerts.dart';
 import 'appearance.dart';
+import 'chat_locks.dart';
 import 'config.dart';
+import 'data_saver.dart';
 import 'drafts.dart';
 import 'firebase_options.dart';
 import 'models.dart';
@@ -39,6 +41,7 @@ class PingStart extends StatefulWidget {
       Appearance.instance.load(),
       Wallpapers.instance.load(),
       Alerts.instance.load(),
+      DataSaver.instance.load(),
     ]);
     if (!useFirebase) return DemoChatService();
     if (Firebase.apps.isEmpty) {
@@ -113,6 +116,7 @@ class _PingAppState extends State<PingApp> with WidgetsBindingObserver {
       if (user != null) return;
       OngoingCall.instance.end();
       Drafts.instance.clear();
+      ChatLocks.instance.lock();
     }, onError: (Object _) {});
   }
 

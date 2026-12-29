@@ -95,8 +95,24 @@ class Push {
         'at': FieldValue.serverTimestamp(),
       });
       if (old != null && old != token) await _devices.doc(old).delete();
+      // Apart, so that older rules still save the phone itself.
+      if (_private.isNotEmpty) await setPrivate(_private);
     } catch (e) {
       debugPrint('Could not save this phone for notifications: $e');
+    }
+  }
+
+  Set<String> _private = const {};
+
+  /// Chats whose words must not show in notifications.
+  Future<void> setPrivate(Set<String> chatIds) async {
+    _private = chatIds;
+    final token = _token;
+    if (token == null) return;
+    try {
+      await _devices.doc(token).update({'private': chatIds.toList()});
+    } catch (e) {
+      debugPrint('Could not save the private chats: $e');
     }
   }
 

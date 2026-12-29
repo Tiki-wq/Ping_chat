@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
+import '../widgets/menu.dart';
+import '../time_format.dart';
 import '../widgets/emoji_text.dart';
 import '../widgets/avatar.dart';
 import '../widgets/banner.dart';
@@ -55,6 +57,74 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   Future<void> _editPhoto() async {
     final picked = await pickSmallPhoto(context, hasPhoto: _photo != null);
     if (picked != null && mounted) setState(() => _photo = picked.bytes);
+  }
+
+  late String _birthday = _me.birthday;
+  int get _month => int.tryParse(_birthday.split('-').first) ?? 1;
+  int get _day => int.tryParse(_birthday.split('-').last) ?? 1;
+
+  /// Saved straight away, apart from the rest.
+  Future<void> _editBirthday() async {
+    var (month, day) = _birthday.isEmpty ? (1, 1) : (_month, _day);
+    final colors = AppColors.of(context);
+    Widget wheel(int count, int start, String Function(int) label,
+            ValueChanged<int> onChanged) =>
+        Expanded(
+          child: CupertinoPicker(
+            itemExtent: 38,
+            looping: true,
+            scrollController:
+                FixedExtentScrollController(initialItem: start - 1),
+            onSelectedItemChanged: (i) => onChanged(i + 1),
+            children: [
+              for (var i = 1; i <= count; i++)
+                Center(
+                    child: Text(label(i),
+                        style: TextStyle(fontSize: 20, color: colors.text))),
+            ],
+          ),
+        );
+    final value = await showPingSheet<String>(
+      context,
+      title: 'Your birthday',
+      builder: (sheet) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              height: 180,
+              child: Row(children: [
+                wheel(31, day, (i) => '$i', (i) => day = i),
+                wheel(12, month, monthName, (i) => month = i),
+              ]),
+            ),
+            const SizedBox(height: 12),
+            BigButton('Save', onTap: () {
+              // 2024 had a 29 February. "31 Feb" becomes the last real day.
+              final last = DateTime(2024, month + 1, 0).day;
+              final real = day > last ? last : day;
+              Navigator.pop(
+                  sheet,
+                  '${'$month'.padLeft(2, '0')}-'
+                  '${'$real'.padLeft(2, '0')}');
+            }),
+            if (_birthday.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              BigButton('Remove',
+                  quiet: true, onTap: () => Navigator.pop(sheet, '')),
+            ],
+          ],
+        ),
+      ),
+    );
+    if (value == null || value == _birthday) return;
+    try {
+      await widget.service.setBirthday(value);
+      if (mounted) setState(() => _birthday = value);
+    } catch (_) {
+      _say('Could not save your birthday. Please try again.');
+    }
   }
 
   Future<void> _save() async {
@@ -167,6 +237,36 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           _field(colors, _bio, 'A few words about you', 120,
               TextCapitalization.sentences,
               lines: 4),
+          _label(colors, 'Birthday'),
+          Material(
+            color: colors.field,
+            borderRadius: BorderRadius.circular(14),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: _editBirthday,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                child: Text(
+                    _birthday.length == 5
+                        ? dayMonth(_month, _day)
+                        : 'Add your birthday',
+                    style: TextStyle(
+                        fontSize: 17,
+                        color: _birthday.isEmpty
+                            ? colors.secondary
+                            : colors.text)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+                'Friends get a reminder on the day. Everyone can see it on '
+                'your profile, without the year.',
+                style: TextStyle(fontSize: 14, color: colors.secondary)),
+          ),
           _label(colors, 'Username'),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),

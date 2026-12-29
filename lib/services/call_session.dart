@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 
+import '../data_saver.dart';
 import '../call_config.dart';
 import 'call_service.dart';
 
@@ -211,7 +212,7 @@ class CallSession extends ChangeNotifier {
     _viewsReady = true;
     final stream = await rtc.navigator.mediaDevices.getUserMedia({
       'audio': true,
-      'video': video ? {'facingMode': 'user'} : false,
+      'video': video ? DataSaver.instance.camera : false,
     });
     if (isOver) {
       _stop(stream); // Hung up while the permission box was open.

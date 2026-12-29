@@ -6,6 +6,7 @@ import '../models.dart';
 import '../people.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
+import '../time_format.dart';
 import '../widgets/avatar.dart';
 import '../widgets/banner.dart';
 import '../widgets/emoji_text.dart';
@@ -351,6 +352,13 @@ class ProfileTop extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: NoteBubble(user.noteNow, maxWidth: 280),
+          ),
+        if (user.birthday.length == 5)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: EmojiText(
+                '🎂 ${dayMonth(int.parse(user.birthday.substring(0, 2)), int.parse(user.birthday.substring(3)))}',
+                style: TextStyle(fontSize: 15, color: colors.secondary)),
           ),
         if (user.bio.isNotEmpty)
           Padding(

@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import '../ongoing_call.dart';
 import '../call_config.dart';
 import '../services/call_check.dart';
+import '../chat_locks.dart';
 import '../services/chat_service.dart';
+import '../widgets/pin_pad.dart';
 import '../theme.dart';
 import '../widgets/emoji_text.dart';
 import '../widgets/avatar.dart';
@@ -102,6 +104,17 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
         ),
       );
 
+  Future<void> _changePin() async {
+    final had = ChatLocks.instance.hasPin;
+    if (had &&
+        !await askForPin(context, widget.service, title: 'Your PIN now')) {
+      return;
+    }
+    if (!mounted) return;
+    if (await choosePin(context)) _say('Your chat PIN is saved.');
+    if (mounted) setState(() {});
+  }
+
   Future<void> _unblock(String id, String name) async {
     try {
       await widget.service.unblock(id);
@@ -194,6 +207,25 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
                     ],
                   ),
           ),
+          heading('Hidden and locked chats'),
+          SizedBox(
+            height: 50,
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: colors.text,
+                side: BorderSide(color: colors.divider),
+              ),
+              onPressed: _changePin,
+              child: Text(
+                  ChatLocks.instance.hasPin
+                      ? 'Change chat PIN'
+                      : 'Choose a chat PIN',
+                  style: const TextStyle(fontSize: 17)),
+            ),
+          ),
+          note('Press and hold a chat to hide it or lock it. The PIN keeps '
+              'people who borrow your phone out of those chats. It works on '
+              'this device only.'),
           heading('Calls'),
           SizedBox(
             height: 50,

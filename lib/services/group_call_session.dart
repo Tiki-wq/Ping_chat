@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../data_saver.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 
@@ -92,8 +93,7 @@ class GroupCallSession extends ChangeNotifier {
       final stream = await rtc.navigator.mediaDevices.getUserMedia({
         'audio': true,
         // Small pictures, because everyone sends theirs to everyone.
-        'video':
-            video ? {'facingMode': 'user', 'width': 480, 'height': 360} : false,
+        'video': video ? DataSaver.instance.groupCamera : false,
       });
       if (isOver) {
         _stop(stream);

@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../chat_locks.dart';
 import '../models.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
@@ -111,13 +112,16 @@ class _HomeScreenState extends State<HomeScreen> {
       ],
     );
     final bar = ListenableBuilder(
-      listenable: Listenable.merge([_chats, widget.service.friends]),
+      listenable: Listenable.merge(
+          [_chats, widget.service.friends, ChatLocks.instance]),
       builder: (context, _) => _NavBar(
         tab: _tab,
         onTab: _open,
         unread: _chats.value
             .where((c) =>
-                (c.unread[myId] ?? 0) > 0 && !c.archivedBy.contains(myId))
+                (c.unread[myId] ?? 0) > 0 &&
+                !c.archivedBy.contains(myId) &&
+                !ChatLocks.instance.isHidden(c.id))
             .length,
         requests: widget.service.friends.value.incoming.length,
         isSide: MediaQuery.sizeOf(context).width >= 760,

@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 
 import '../alerts.dart';
 import '../appearance.dart';
+import '../data_saver.dart';
 import '../models.dart';
+import 'saved_screen.dart';
 import '../ongoing_call.dart';
 import '../services/chat_service.dart';
 import '../sounds.dart';
@@ -173,6 +175,29 @@ class _MeScreenState extends State<MeScreen> {
                   ? 'Notifications come in while Ping is open in another tab or '
                       'window.'
                   : null),
+          SettingsGroup(
+            title: 'Chats and data',
+            note: 'Data saver sends smaller photos, waits for a tap before it '
+                'loads GIFs, and uses less for video calls.',
+            rows: [
+              SettingsRow(
+                icon: CupertinoIcons.bookmark_fill,
+                color: const Color(0xFFC2500F),
+                label: 'Saved messages',
+                onTap: () => _push(SavedScreen(service: widget.service)),
+              ),
+              SettingsRow(
+                icon: CupertinoIcons.antenna_radiowaves_left_right,
+                color: const Color(0xFF0B7F8C),
+                label: 'Data saver',
+                isOn: DataSaver.instance.isOn,
+                onChanged: (value) {
+                  DataSaver.instance.setOn(value);
+                  setState(() {});
+                },
+              ),
+            ],
+          ),
           SettingsGroup(title: 'Account', rows: [
             SettingsRow(
               icon: CupertinoIcons.lock_fill,

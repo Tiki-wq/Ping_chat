@@ -7,6 +7,8 @@ import '../models.dart';
 import '../people.dart';
 import 'call_service.dart';
 import 'chat_service.dart';
+import 'community_service.dart';
+import 'game_service.dart';
 import 'group_call_service.dart';
 
 /// Sample people and chats, kept in memory. Everything resets on restart.
@@ -58,6 +60,48 @@ class DemoChatService implements ChatService {
 
   @override
   GroupCallService? get groupCalls => null;
+
+  @override
+  final GameService games = DemoGameService();
+
+  @override
+  final CommunityService communities = DemoCommunityService();
+
+  @override
+  final ValueNotifier<bool> offline = ValueNotifier(false);
+
+  final List<SavedMessage> _saved = [];
+
+  @override
+  Stream<List<SavedMessage>> savedMessages() => _watch(() => [..._saved]);
+
+  @override
+  Future<void> saveMessage(Conversation chat, Message message) async {
+    await dropSaved(message.id);
+    _saved.insert(
+        0,
+        SavedMessage(
+            id: message.id,
+            conversationId: chat.id,
+            from: chat.nameOf(message.senderId),
+            chat: chat.titleFor('me'),
+            text: message.preview,
+            at: DateTime.now()));
+    _notify();
+  }
+
+  @override
+  Future<void> dropSaved(String messageId) async {
+    _saved.removeWhere((m) => m.id == messageId);
+    _notify();
+  }
+
+  @override
+  Future<void> setBirthday(String birthday) async {
+    _me = _me!.copyWith(birthday: birthday);
+    People.instance.put(_me!);
+    _notify();
+  }
 
   @override
   AppUser? get me => _me;
@@ -292,6 +336,8 @@ class DemoChatService implements ChatService {
       gif: draft.gif,
       voice: draft.voice?.note,
       poll: draft.poll,
+      event: draft.event,
+      play: draft.play,
       isNotice: draft.isNotice,
       sentAt: DateTime.now(),
       expiresAt: vanish == null ? null : DateTime.now().add(vanish),
@@ -300,7 +346,7 @@ class DemoChatService implements ChatService {
     );
     if (draft.voice != null) _sounds[message.id] = draft.voice!.sound;
     _add(id, message);
-    if (draft.isNotice) return;
+    if (draft.isNotice || draft.play != null) return;
     if (!conversation.isGroup) {
       final next = (_conversations[id]!.streak ?? const Streak())
           .after('me', conversation.othersThan('me').first, Streak.today);
@@ -449,6 +495,9 @@ class DemoChatService implements ChatService {
 
   @override
   Future<void> deleteAccount(String password) => signOut();
+
+  @override
+  Future<void> checkPassword(String password) async {}
 
   @override
   final ValueNotifier<Map<String, String>> blocked = ValueNotifier(const {});

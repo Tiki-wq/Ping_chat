@@ -237,6 +237,8 @@ Future<String?> askForText(
   required String value,
   required int maxLength,
   String? message,
+  bool isSecret = false,
+  String action = 'Save',
 }) async {
   final text = EmojiTextController(text: value);
   return showPingSheet<String>(
@@ -253,6 +255,7 @@ Future<String?> askForText(
             TextField(
               controller: text,
               autofocus: true,
+              obscureText: isSecret,
               maxLength: maxLength,
               onSubmitted: (value) => Navigator.pop(sheet, value),
               style: TextStyle(fontSize: 17, color: colors.text),
@@ -266,7 +269,7 @@ Future<String?> askForText(
               ),
             ),
             const SizedBox(height: 12),
-            BigButton('Save', onTap: () => Navigator.pop(sheet, text.text)),
+            BigButton(action, onTap: () => Navigator.pop(sheet, text.text)),
           ],
         ),
       );

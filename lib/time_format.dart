@@ -7,6 +7,11 @@ const _months = [
 String clock(DateTime t) =>
     '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
+String monthName(int month) => _months[month - 1];
+
+/// "3 Dec".
+String dayMonth(int month, int day) => '$day ${monthName(month)}';
+
 /// "Today", "Yesterday", "Fri" or "3 Dec".
 String dayLabel(DateTime t, {DateTime? now}) {
   final today = now ?? DateTime.now();
