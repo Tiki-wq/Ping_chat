@@ -28,6 +28,12 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Take photos and make video calls.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Choose photos for your chats, stories and profile.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Talk to people in your calls.</string>
 	<key>UIApplicationSceneManifest</key>

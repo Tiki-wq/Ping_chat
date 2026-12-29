@@ -9,6 +9,7 @@ import '../models.dart';
 import '../theme.dart';
 import 'emoji_text.dart';
 import 'game_bubble.dart';
+import 'poll.dart';
 import 'pop_in.dart';
 import 'sticker_sheet.dart';
 import 'voice_bubble.dart';
@@ -23,9 +24,11 @@ class MessageBubble extends StatelessWidget {
     required this.loadVoice,
     this.replyName,
     this.onLongPress,
+    this.onDoubleTap,
     this.onImageTap,
+    this.myId = '',
+    this.onVote,
     this.onOpenOnce,
-    this.openedByMe = false,
     this.isGroup = false,
     this.game = const GameActions(),
   });
@@ -39,13 +42,19 @@ class MessageBubble extends StatelessWidget {
   final Future<Uint8List> Function() loadVoice;
   final String? replyName;
   final VoidCallback? onLongPress;
+  final VoidCallback? onDoubleTap;
   final VoidCallback? onImageTap;
+  final String myId;
+
+  /// Null takes your vote in a poll back.
+  final ValueChanged<int?>? onVote;
 
   /// Opens a view once photo. Null if you can't.
   final VoidCallback? onOpenOnce;
-  final bool openedByMe;
   final bool isGroup;
   final GameActions game;
+
+  bool get openedByMe => message.openedBy.contains(myId);
 
   static final _onlyEmoji =
       RegExp(r'^[\p{Extended_Pictographic}\u200d\ufe0f\s]+$', unicode: true);
@@ -57,6 +66,7 @@ class MessageBubble extends StatelessWidget {
 
     return GestureDetector(
       onLongPress: onLongPress,
+      onDoubleTap: onDoubleTap,
       child: Padding(
         padding: EdgeInsets.only(top: reactions.isEmpty ? 0 : 16),
         child: Stack(
@@ -139,7 +149,6 @@ class MessageBubble extends StatelessWidget {
               ),
             ),
           ),
-        if (message.isOnce) _once(colors),
         if (message.sticker != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -156,6 +165,18 @@ class MessageBubble extends StatelessWidget {
               load: loadVoice,
             ),
           ),
+        if (message.poll != null)
+          _bubble(
+            colors,
+            PollView(
+              poll: message.poll!,
+              votes: message.votes,
+              myId: myId,
+              color: isMine ? Colors.white : colors.text,
+              onVote: onVote,
+            ),
+          ),
+        if (message.isOnce) _once(colors),
         if (message.game != null)
           GameBubble(message: message, actions: game)
         else if (hasText && bigEmoji)
@@ -167,12 +188,15 @@ class MessageBubble extends StatelessWidget {
         else if (hasText)
           _bubble(
             colors,
-            EmojiText(
-              message.text,
-              after: message.isEdited
-                  ? const TextSpan(
-                      text: '  Edited', style: TextStyle(fontSize: 12))
-                  : null,
+            Text.rich(
+              TextSpan(
+                children: [
+                  ...emojiSpans(message.text, 16.5),
+                  if (message.isEdited)
+                    const TextSpan(
+                        text: '  Edited', style: TextStyle(fontSize: 12)),
+                ],
+              ),
               style: TextStyle(
                 color: isMine ? Colors.white : colors.text,
                 fontSize: 16.5,
@@ -190,7 +214,7 @@ class MessageBubble extends StatelessWidget {
           showTail: showTail,
           theme: theme,
           color: colors.incoming,
-          isDark: colors == AppColors.dark,
+          isDark: colors.isDark,
         ),
         child: Padding(
           padding:
@@ -285,7 +309,7 @@ class MessageBubble extends StatelessWidget {
               Icon(CupertinoIcons.reply, size: 12, color: colors.secondary),
               const SizedBox(width: 4),
               Flexible(
-                child: Text(
+                child: EmojiText(
                   replyName ?? '',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

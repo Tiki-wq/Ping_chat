@@ -25,7 +25,7 @@ class Push extends ChangeNotifier {
           final chat = (data as JSObject).getProperty('openChat'.toJS);
           if (chat.isA<JSString>()) {
             final id = (chat as JSString).toDart;
-            if (id.isNotEmpty) _opened.add(id);
+            _tap(id);
           }
         }).toJS);
   }
@@ -33,7 +33,16 @@ class Push extends ChangeNotifier {
   static final Push instance = Push._();
 
   static const _key = 'push_on';
-  final _opened = StreamController<String>.broadcast();
+  String _userId = '';
+
+  /// Set until the chat list has opened it.
+  final ValueNotifier<PushTap?> tapped = ValueNotifier(null);
+
+  void _tap(String chat) {
+    if (chat.isEmpty || _userId.isEmpty) return;
+    tapped.value = PushTap(to: _userId, conversationId: chat);
+  }
+
   Future<String?> Function()? _token;
   bool _isOn = false;
 
@@ -54,17 +63,14 @@ class Push extends ChangeNotifier {
         : PushState.off;
   }
 
-  /// Chats from tapped notifications, while Ping is open.
-  Stream<String> get opened => _opened.stream;
-
-  /// The chat of the notification that opened Ping, once.
-  String? takeOpened() {
+  /// The chat of the notification that opened Ping.
+  void _takeOpened() {
     final chat = Uri.base.queryParameters['chat'];
-    if (chat == null) return null;
+    if (chat == null) return;
     // Flutter keeps its own notes in the state, so that stays.
     final history = web.window.history;
     history.replaceState(history.state, '', '/');
-    return chat;
+    _tap(chat);
   }
 
   Future<web.ServiceWorkerRegistration> _worker() async {
@@ -136,8 +142,10 @@ class Push extends ChangeNotifier {
 
   /// Call when somebody signs in. Tells the server about this device again,
   /// because browsers sometimes change the address.
-  Future<void> start(Future<String?> Function() token) async {
+  Future<void> start(Future<String?> Function() token, String userId) async {
     _token = token;
+    _userId = userId;
+    _takeOpened();
     if (state == PushState.unavailable || state == PushState.needsHome) return;
     try {
       final saved = await SharedPreferences.getInstance();

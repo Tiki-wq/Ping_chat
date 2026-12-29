@@ -1,8 +1,7 @@
-import 'dart:async';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models.dart';
+import 'live_streams.dart';
 
 /// One call, as saved in Firestore while it is going on.
 class Call {
@@ -34,10 +33,16 @@ class Call {
 /// Passes the messages two devices need to set up a call. The sound and video
 /// never go through Firestore: they travel between the devices.
 class CallService {
-  CallService(this.me, {this.onPlaced});
+  CallService(this.me, [LiveStreams? live, this.onPlaced])
+      : _live = live ?? LiveStreams();
 
   /// Tells the phone of the other person that it should ring.
   final void Function(String callId)? onPlaced;
+
+  final LiveStreams _live;
+
+  /// Calls that already rang, so one can't ring twice after reconnecting.
+  final Set<String> _rang = {};
 
   /// Kept up to date, because a call is refused if the name is an old one.
   AppUser me;
@@ -49,25 +54,31 @@ class CallService {
   Call? _callFrom(DocumentSnapshot<Map<String, dynamic>> doc) {
     final d = doc.data();
     if (d == null) return null;
+    Map<String, dynamic>? map(Object? value) =>
+        value is Map<String, dynamic> ? value : null;
+    String? text(Object? value) => value is String ? value : null;
     return Call(
       id: doc.id,
-      callerId: d['callerId'] as String? ?? '',
-      callerName: d['callerName'] as String? ?? 'Someone',
-      video: d['video'] as bool? ?? false,
-      status: d['status'] as String? ?? 'ended',
-      offer: d['offer'] as Map<String, dynamic>?,
-      answer: d['answer'] as Map<String, dynamic>?,
+      callerId: text(d['callerId']) ?? '',
+      callerName: text(d['callerName']) ?? 'Someone',
+      video: d['video'] == true,
+      status: text(d['status']) ?? 'ended',
+      offer: map(d['offer']),
+      answer: map(d['answer']),
       createdAt: (d['createdAt'] as Timestamp?)?.toDate(),
     );
   }
 
   /// New calls to me.
-  Stream<Call> incoming() async* {
+  Stream<Call> incoming() =>
+      _live.follow(_incoming).where((call) => _rang.add(call.id));
+
+  Stream<Call> _incoming() async* {
     var first = true;
     final calls = _calls
         .where('calleeId', isEqualTo: me.id)
         .where('status', isEqualTo: 'ringing')
-        .snapshots();
+        .snapshots(includeMetadataChanges: true);
     await for (final snapshot in calls) {
       for (final change in snapshot.docChanges) {
         if (change.type != DocumentChangeType.added) continue;
@@ -79,49 +90,10 @@ class CallService {
         if (first && age > const Duration(minutes: 1)) continue;
         yield call;
       }
-      first = false;
+      // What this device had saved comes first, then the server's answer.
+      if (!snapshot.metadata.isFromCache) first = false;
     }
   }
-
-  /// Calls are found by month, which needs no extra index in Firebase.
-  static String _month(DateTime t) =>
-      '${t.year}-${t.month.toString().padLeft(2, '0')}';
-
-  /// Calls you made and got, newest first.
-  Stream<List<CallRecord>> history() => Stream.multi((out) {
-        final now = DateTime.now().toUtc();
-        final months = [
-          _month(now),
-          _month(DateTime.utc(now.year, now.month - 1)),
-        ];
-        final found = <bool, List<CallRecord>>{};
-        StreamSubscription<void> follow({required bool mine}) => _calls
-                .where(mine ? 'callerId' : 'calleeId', isEqualTo: me.id)
-                .where('month', whereIn: months)
-                .snapshots()
-                .listen((snapshot) {
-              found[mine] = [
-                for (final doc in snapshot.docs)
-                  _recordFrom(doc.id, doc.data(), mine: mine),
-              ];
-              if (found.length < 2) return;
-              out.add([...found[true]!, ...found[false]!]
-                ..sort((a, b) => b.at.compareTo(a.at)));
-            }, onError: out.addError);
-        final subs = [follow(mine: true), follow(mine: false)];
-        out.onCancel = () => Future.wait([for (final s in subs) s.cancel()]);
-      });
-
-  CallRecord _recordFrom(String id, Map<String, dynamic> d,
-          {required bool mine}) =>
-      CallRecord(
-        id: id,
-        conversationId: d['conversationId'] as String? ?? '',
-        isMine: mine,
-        video: d['video'] as bool? ?? false,
-        status: d['status'] as String? ?? 'ended',
-        at: (d['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
-      );
 
   Stream<Call?> watch(String callId) =>
       _calls.doc(callId).snapshots().map(_callFrom);
@@ -133,17 +105,17 @@ class CallService {
     required Map<String, dynamic> offer,
   }) async {
     final ref = _calls.doc();
-    await ref.set({
-      'callerId': me.id,
-      'callerName': me.name,
-      'calleeId': calleeId,
-      'conversationId': conversationId,
-      'video': video,
-      'status': 'ringing',
-      'month': _month(DateTime.now().toUtc()),
-      'offer': offer,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
+    // A plain write would wait for a connection and ring much later.
+    await FirebaseFirestore.instance.runTransaction((t) async => t.set(ref, {
+          'callerId': me.id,
+          'callerName': me.name,
+          'calleeId': calleeId,
+          'conversationId': conversationId,
+          'video': video,
+          'status': 'ringing',
+          'offer': offer,
+          'createdAt': FieldValue.serverTimestamp(),
+        }));
     onPlaced?.call(ref.id);
     return ref.id;
   }

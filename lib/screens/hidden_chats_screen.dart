@@ -6,6 +6,7 @@ import '../models.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
 import '../widgets/chat_tile.dart';
+import '../widgets/menu.dart';
 import 'chat_screen.dart';
 
 /// Your hidden chats. Only opened after the PIN.
@@ -18,27 +19,45 @@ class HiddenChatsScreen extends StatefulWidget {
   State<HiddenChatsScreen> createState() => _HiddenChatsScreenState();
 }
 
-class _HiddenChatsScreenState extends State<HiddenChatsScreen> {
+class _HiddenChatsScreenState extends State<HiddenChatsScreen>
+    with WidgetsBindingObserver {
+  DateTime? _leftAt;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Locks again if you were away for a minute.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive) return;
+    if (state != AppLifecycleState.resumed) {
+      _leftAt ??= DateTime.now();
+      return;
+    }
+    final left = _leftAt;
+    _leftAt = null;
+    if (left != null &&
+        DateTime.now().difference(left) >= const Duration(minutes: 1)) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
+  }
+
   late final _chats = widget.service.conversations();
   late final String _myId = widget.service.me!.id;
 
   Future<void> _unhide(Conversation chat) async {
-    final sure = await showCupertinoModalPopup<bool>(
-      context: context,
-      builder: (sheet) => CupertinoActionSheet(
-        title: Text(chat.titleFor(_myId)),
-        actions: [
-          CupertinoActionSheetAction(
-            onPressed: () => Navigator.pop(sheet, true),
-            child: const Text('Stop hiding'),
-          ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(sheet),
-          child: const Text('Cancel'),
-        ),
-      ),
-    );
+    final sure = await showPingMenu<bool>(context,
+        title: chat.titleFor(_myId),
+        items: const [MenuItem(true, 'Stop hiding', CupertinoIcons.eye)]);
     if (sure != true) return;
     try {
       await widget.service.setChatHidden(chat.id, false);
@@ -59,8 +78,7 @@ class _HiddenChatsScreenState extends State<HiddenChatsScreen> {
         centerTitle: true,
         leading: IconButton(
           tooltip: 'Back',
-          icon: const Icon(CupertinoIcons.back,
-              color: AppColors.accent, size: 30),
+          icon: Icon(CupertinoIcons.back, color: colors.tint, size: 30),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text('Hidden chats',

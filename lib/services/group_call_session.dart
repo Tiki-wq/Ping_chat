@@ -76,6 +76,9 @@ class GroupCallSession extends ChangeNotifier {
   /// People whose connection failed, so they are not tried over and over.
   final Set<String> _lost = {};
 
+  /// People in the call that this device could not connect to, by user id.
+  final Set<String> unreachable = {};
+
   List<GroupPeer> get peers => _peers.values.toList();
 
   void _changed() {
@@ -116,7 +119,7 @@ class GroupCallSession extends ChangeNotifier {
       _announced = true;
       await room.join(joinId);
       if (isOver) {
-        await room.leave(isLast: _peers.isEmpty);
+        await room.leave();
         return;
       }
       _callersSub = room.callers().listen(_onCallers, onError: _failed);
@@ -156,6 +159,7 @@ class GroupCallSession extends ChangeNotifier {
   void _onCallers(List<Caller> callers) {
     if (isOver) return;
     final listed = {for (final c in callers) c.id: c}..remove(myId);
+    unreachable.removeWhere((id) => !_lost.contains(listed[id]?.joinId));
     for (final peer in peers) {
       final now = listed[peer.id];
       if (now?.joinId == peer.joinId) continue;
@@ -229,6 +233,8 @@ class GroupCallSession extends ChangeNotifier {
       switch (state) {
         case rtc.RTCPeerConnectionState.RTCPeerConnectionStateConnected:
           peer.connected = true;
+          _applySound(peer).ignore();
+          unreachable.remove(peer.id);
           peer._giveUp?.cancel();
           _changed();
         case rtc.RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
@@ -310,6 +316,7 @@ class GroupCallSession extends ChangeNotifier {
 
   void _lose(GroupPeer peer) {
     _lost.add(peer.joinId);
+    unreachable.add(peer.id);
     _remove(peer);
     _changed();
   }
@@ -364,6 +371,43 @@ class GroupCallSession extends ChangeNotifier {
     } catch (_) {}
   }
 
+  double volume = 1;
+  String? _output;
+
+  /// For people who join after you chose a speaker.
+  Future<void> _applySound(GroupPeer peer) async {
+    final output = _output;
+    try {
+      if (output != null) await peer.view.audioOutput(output);
+      if (volume != 1) await peer.view.setVolume(volume);
+    } catch (_) {}
+  }
+
+  Future<void> setVolume(double value) async {
+    volume = value;
+    _changed();
+    for (final peer in peers) {
+      try {
+        await peer.view.setVolume(value);
+      } catch (_) {}
+    }
+  }
+
+  /// Plays everyone through this speaker or headset. False if this browser
+  /// doesn't allow it.
+  Future<bool> useOutput(String deviceId) async {
+    _output = deviceId;
+    var worked = true;
+    for (final peer in peers) {
+      try {
+        worked = await peer.view.audioOutput(deviceId) && worked;
+      } catch (_) {
+        worked = false;
+      }
+    }
+    return worked;
+  }
+
   Future<void> setSpeaker(bool on) async {
     speakerOn = on;
     _changed();
@@ -387,7 +431,6 @@ class GroupCallSession extends ChangeNotifier {
     _alive?.cancel();
     _callersSub?.cancel();
     _signalsSub?.cancel();
-    final isLast = _peers.isEmpty;
     for (final peer in peers) {
       _remove(peer);
     }
@@ -398,7 +441,7 @@ class GroupCallSession extends ChangeNotifier {
     _changed();
     if (_announced) {
       try {
-        await room.leave(isLast: isLast);
+        await room.leave();
       } catch (_) {}
     }
   }
