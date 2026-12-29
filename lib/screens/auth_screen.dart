@@ -1,14 +1,19 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../password_strength.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
 import '../widgets/avatar.dart';
 import '../widgets/menu.dart';
 import '../widgets/motion.dart';
 import '../widgets/photo_picker.dart';
+
+/// What is known about the username being typed.
+enum _NameState { unknown, checking, free, taken }
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key, required this.service});
@@ -29,9 +34,107 @@ class _AuthScreenState extends State<AuthScreen> {
   bool _busy = false;
   String? _error;
   Uint8List? _photo;
+  bool _showsPassword = false;
+
+  /// Every name is looked up once, and only after a pause in typing.
+  final Map<String, bool> _taken = {};
+  Timer? _nameTimer;
+  _NameState _nameState = _NameState.unknown;
+
+  static final _validName = RegExp(r'^[a-z0-9_]{3,20}$');
+
+  String get _wanted => _username.text.trim().toLowerCase();
+
+  void _nameChanged(String _) {
+    _nameTimer?.cancel();
+    final name = _wanted;
+    final known = _taken[name];
+    if (!_validName.hasMatch(name) || known != null) {
+      setState(() => _nameState = known == null
+          ? _NameState.unknown
+          : known
+              ? _NameState.taken
+              : _NameState.free);
+      return;
+    }
+    setState(() => _nameState = _NameState.checking);
+    _nameTimer = Timer(const Duration(milliseconds: 600), () => _look(name));
+  }
+
+  Future<void> _look(String name) async {
+    var state = _NameState.unknown;
+    try {
+      final taken = await widget.service
+          .isUsernameTaken(name)
+          .timeout(const Duration(seconds: 8));
+      _taken[name] = taken;
+      state = taken ? _NameState.taken : _NameState.free;
+    } catch (_) {
+      // Creating the account checks it again, so nothing is lost.
+    }
+    if (mounted && name == _wanted) setState(() => _nameState = state);
+  }
+
+  Widget? _nameSign(AppColors colors) => switch (_nameState) {
+        _NameState.unknown => null,
+        _NameState.checking => const CupertinoActivityIndicator(radius: 9),
+        _NameState.free => Icon(CupertinoIcons.checkmark_circle_fill,
+            color: _good(colors), size: 22),
+        _NameState.taken => const Icon(CupertinoIcons.xmark_circle_fill,
+            color: AppColors.danger, size: 22),
+      };
+
+  Color _good(AppColors colors) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFF4CC97E)
+          : const Color(0xFF1B8549);
+
+  Widget _strength(AppColors colors) {
+    if (_password.text.isEmpty) return const SizedBox.shrink();
+    final strength = strengthOf(_password.text,
+        own: [..._name.text.split(' '), _wanted, _email.text.split('@').first]);
+    final color = switch (strength) {
+      PasswordStrength.weak => AppColors.danger,
+      PasswordStrength.okay => const Color(0xFFD98200),
+      PasswordStrength.strong => _good(colors),
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              for (final step in PasswordStrength.values)
+                Expanded(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    height: 5,
+                    margin: EdgeInsets.only(
+                        right: step == PasswordStrength.strong ? 0 : 6),
+                    decoration: BoxDecoration(
+                      color:
+                          step.index <= strength.index ? color : colors.field,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Semantics(
+            liveRegion: true,
+            child: Text('Password: ${strength.label}',
+                style: TextStyle(fontSize: 13, color: colors.secondary)),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   void dispose() {
+    _nameTimer?.cancel();
     _name.dispose();
     _username.dispose();
     _email.dispose();
@@ -71,6 +174,9 @@ class _AuthScreenState extends State<AuthScreen> {
       }
     } on ChatException catch (e) {
       _error = e.message;
+      // Somebody may have taken the name just now.
+      _taken.clear();
+      _nameState = _NameState.unknown;
     } catch (_) {
       _error = 'Something went wrong. Please try again.';
     }
@@ -150,21 +256,28 @@ class _AuthScreenState extends State<AuthScreen> {
     TextInputType? keyboard,
     bool secret = false,
     Iterable<String>? autofill,
+    ValueChanged<String>? onChanged,
+    Widget? suffix,
+    String? helper,
   }) {
     final colors = AppColors.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+      padding: EdgeInsets.only(bottom: helper == null ? 12 : 20),
       child: TextFormField(
         controller: controller,
-        obscureText: secret,
+        obscureText: secret && !_showsPassword,
+        enableSuggestions: !secret,
+        onChanged: onChanged,
         keyboardType: keyboard,
         autofillHints: autofill,
         autocorrect: false,
-        textInputAction: TextInputAction.next,
+        textInputAction: secret ? TextInputAction.done : TextInputAction.next,
         validator: (value) => check(value ?? ''),
         onFieldSubmitted: secret ? (_) => _submit() : null,
         decoration: InputDecoration(
           labelText: label,
+          helperText: helper,
+          suffixIcon: suffix,
           filled: true,
           fillColor: colors.field,
           border: OutlineInputBorder(
@@ -224,10 +337,24 @@ class _AuthScreenState extends State<AuthScreen> {
                                     : null),
                         _input(_username, 'Username',
                             autofill: const [AutofillHints.newUsername],
-                            check: (v) => RegExp(r'^[a-z0-9_]{3,20}$')
-                                    .hasMatch(v.trim().toLowerCase())
+                            onChanged: _nameChanged,
+                            suffix: _nameSign(colors) == null
                                 ? null
-                                : '3 to 20 letters, numbers or underscores'),
+                                : SizedBox(
+                                    width: 48,
+                                    child: Center(child: _nameSign(colors))),
+                            helper: switch (_nameState) {
+                              _NameState.free => '@$_wanted is available',
+                              _NameState.taken =>
+                                '@$_wanted is taken. Try another one.',
+                              _ => null,
+                            },
+                            check: (v) => !_validName
+                                    .hasMatch(v.trim().toLowerCase())
+                                ? '3 to 20 letters, numbers or underscores'
+                                : _taken[_wanted] ?? false
+                                    ? 'That username is taken. Try another one.'
+                                    : null),
                       ],
                       _input(_email, 'Email',
                           keyboard: TextInputType.emailAddress,
@@ -241,9 +368,28 @@ class _AuthScreenState extends State<AuthScreen> {
                                 ? AutofillHints.newPassword
                                 : AutofillHints.password
                           ],
-                          check: (v) => v.length >= 8 || !_creating
+                          onChanged: _creating ? (_) => setState(() {}) : null,
+                          suffix: IconButton(
+                            tooltip: _showsPassword
+                                ? 'Hide password'
+                                : 'Show password',
+                            onPressed: () => setState(
+                                () => _showsPassword = !_showsPassword),
+                            icon: Icon(
+                                _showsPassword
+                                    ? CupertinoIcons.eye_slash
+                                    : CupertinoIcons.eye,
+                                size: 22,
+                                color: colors.secondary),
+                          ),
+                          check: (v) => !_creating
                               ? null
-                              : 'Use at least 8 characters'),
+                              : v.length < 8
+                                  ? 'Use at least 8 characters'
+                                  : isTooCommon(v)
+                                      ? 'Too easy to guess. Try a few words.'
+                                      : null),
+                      if (_creating) _strength(colors),
                       if (_error != null)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 12),
@@ -271,6 +417,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             ? null
                             : () => setState(() {
                                   _creating = !_creating;
+                                  _showsPassword = false;
                                   _error = null;
                                 }),
                         child: Text(_creating

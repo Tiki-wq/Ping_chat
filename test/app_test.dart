@@ -19,6 +19,13 @@ import 'package:ping_chat/wallpapers.dart';
 import 'package:ping_chat/widgets/composer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// Scrolls the Friends tab, because long lists only build what is near.
+Future<void> showInFriends(WidgetTester tester, String text) async {
+  await tester.dragUntilVisible(
+      find.text(text), find.byType(FriendsScreen), const Offset(0, -60));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -85,6 +92,7 @@ void main() {
 
   testWidgets('accepts a request and asks somebody else', (tester) async {
     final service = await open(tester);
+    usePhone(tester, const Size(375, 1000));
     await tab(tester, 'Friends');
     expect(find.text('Friend requests  1'), findsOneWidget);
     // Sade knows both of your friends. Friends are not listed here.
@@ -324,6 +332,7 @@ void main() {
     usePhone(tester, const Size(320, 568));
     await open(tester);
     await tab(tester, 'Friends');
+    await showInFriends(tester, '2+ mutual friends');
     final label = tester.renderObject<RenderParagraph>(find.descendant(
         of: find.text('2+ mutual friends'), matching: find.byType(RichText)));
     expect(label.didExceedMaxLines, isFalse);
@@ -355,7 +364,7 @@ void main() {
     final service = await open(tester);
     await tester.tap(find.text('Project team'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Add a photo or poll'));
+    await tester.tap(find.byTooltip('Add something'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Poll'));
     await tester.pumpAndSettle();

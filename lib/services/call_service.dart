@@ -33,7 +33,11 @@ class Call {
 /// Passes the messages two devices need to set up a call. The sound and video
 /// never go through Firestore: they travel between the devices.
 class CallService {
-  CallService(this.me, [LiveStreams? live]) : _live = live ?? LiveStreams();
+  CallService(this.me, [LiveStreams? live, this.onPlaced])
+      : _live = live ?? LiveStreams();
+
+  /// Tells the phone of the other person that it should ring.
+  final void Function(String callId)? onPlaced;
 
   final LiveStreams _live;
 
@@ -112,6 +116,7 @@ class CallService {
           'offer': offer,
           'createdAt': FieldValue.serverTimestamp(),
         }));
+    onPlaced?.call(ref.id);
     return ref.id;
   }
 

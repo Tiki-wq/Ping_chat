@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import '../nicknames.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
 import 'avatar.dart';
@@ -29,6 +30,7 @@ class PersonTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
+    final name = Nicknames.instance.value[id] ?? this.name;
     return InkWell(
       onTap: onTap,
       child: Padding(

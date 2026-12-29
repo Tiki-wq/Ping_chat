@@ -5,10 +5,9 @@ import 'package:crypto/crypto.dart';
 /// Phones on mobile data or strict Wi-Fi often can't reach each other
 /// directly. A relay (TURN) server passes the sound and video between them.
 ///
-/// Without a relay of your own, Ping uses the free shared one of the Open
-/// Relay project, which is sometimes down. For your own, sign up at
-/// https://dashboard.metered.ca, add a TURN credential, and follow "Make calls
-/// reliable" in README.md. Keep the password out of Git.
+/// Ping asks its own server for a login (see services/relay.dart). This file is
+/// for when that doesn't answer: the free shared relay of the Open Relay
+/// project, or an account at Metered that was given while building.
 const relayUsername = String.fromEnvironment('RELAY_USERNAME');
 const relayPassword = String.fromEnvironment('RELAY_PASSWORD');
 

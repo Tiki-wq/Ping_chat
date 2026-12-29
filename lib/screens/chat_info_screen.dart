@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../chat_locks.dart';
 import '../chat_themes.dart';
 import '../models.dart';
 import '../people.dart';
@@ -12,6 +13,7 @@ import '../widgets/emoji_text.dart';
 import '../widgets/avatar.dart';
 import '../widgets/menu.dart';
 import '../widgets/photo_picker.dart';
+import '../widgets/pin_pad.dart';
 import '../widgets/motion.dart';
 import '../widgets/safety.dart';
 import 'new_chat_screen.dart';
@@ -98,17 +100,13 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
   }
 
   Future<void> _addPeople(Conversation chat) async {
-    var suggested = <AppUser>[];
-    try {
-      final people = await widget.service.suggestedPeople([chat]);
-      suggested = [for (final s in people) s.user];
-    } catch (_) {}
-    if (!mounted) return;
     final people =
         await Navigator.of(context).push(CupertinoPageRoute<List<AppUser>>(
       fullscreenDialog: true,
       builder: (_) => NewChatScreen(
-          service: widget.service, suggested: suggested, addingTo: chat),
+          service: widget.service,
+          suggest: () => widget.service.suggestedPeople([chat]),
+          addingTo: chat),
     ));
     if (people == null || people.isEmpty) return;
     await _change(chat, () => widget.service.addToGroup(chat, people),
@@ -123,7 +121,10 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
         action: 'Remove');
     if (!sure) return;
     await _change(
-        chat, () => widget.service.removeFromGroup(chat, id), 'removed $name');
+        chat,
+        () => widget.service.removeFromGroup(chat, id),
+        // Everybody reads this, so not the name you gave them.
+        'removed ${chat.names[id] ?? 'somebody'}');
   }
 
   Future<void> _leave(Conversation chat) async {
@@ -285,6 +286,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
   }
 
   Widget _content(AppColors colors, Conversation chat) {
+    final locks = ChatLocks.instance;
     final title = chat.titleFor(_myId);
     final theme = ChatTheme.byId(chat.themeId);
     final other = chat.isGroup ? null : chat.othersThan(_myId).first;
@@ -336,6 +338,12 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
         const SizedBox(height: 16),
         _box(colors, [
           if (other != null)
+            _row(colors, CupertinoIcons.pencil, 'Edit name', () async {
+              await editNickname(
+                  context, widget.service, other, chat.names[other] ?? '');
+              if (mounted) setState(() {});
+            }),
+          if (other != null)
             _row(
                 colors,
                 CupertinoIcons.person_crop_circle,
@@ -344,7 +352,10 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                     context,
                     widget.service,
                     People.instance.find(other) ??
-                        AppUser(id: other, name: title, username: ''))),
+                        AppUser(
+                            id: other,
+                            name: chat.names[other] ?? title,
+                            username: ''))),
           _row(colors, CupertinoIcons.search, 'Search this chat', () {
             Navigator.of(context).push(CupertinoPageRoute<void>(
               builder: (_) =>
@@ -367,7 +378,38 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
               chat.mutedBy.contains(_myId) ? 'Turn sounds on' : 'Mute',
               () => _try(() => widget.service
                   .setMuted(chat.id, !chat.mutedBy.contains(_myId)))),
+          _row(
+              colors,
+              CupertinoIcons.archivebox,
+              chat.archivedBy.contains(_myId)
+                  ? 'Move back to chats'
+                  : 'Archive',
+              () => _try(() => widget.service
+                  .setArchived(chat.id, !chat.archivedBy.contains(_myId)))),
+          _row(
+              colors,
+              locks.isLocked(chat.id)
+                  ? CupertinoIcons.lock_open
+                  : CupertinoIcons.lock,
+              locks.isLocked(chat.id) ? 'Remove the lock' : 'Lock with a PIN',
+              () async {
+            await _try(() =>
+                toggleLocked(context, widget.service, chat, stayOpen: true));
+            if (mounted) setState(() {});
+          }),
+          _row(
+              colors,
+              locks.isHidden(chat.id)
+                  ? CupertinoIcons.eye
+                  : CupertinoIcons.eye_slash,
+              locks.isHidden(chat.id) ? 'Stop hiding' : 'Hide chat', () async {
+            await _try(() =>
+                toggleHidden(context, widget.service, chat, stayOpen: true));
+            if (mounted) setState(() {});
+          }),
         ]),
+        note('One PIN opens your locked and hidden chats, on all your '
+            'devices.'),
         if (chat.isGroup) ...[
           heading('${chat.members.length} people'),
           _box(colors, [
@@ -391,7 +433,8 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
         note('Everyone in this chat sees the same theme.'),
         heading('Background'),
         _backgrounds(colors, chat, theme),
-        note('Only you see this background, on this device.'),
+        note('Only you see this background. Photos also show on your other '
+            'devices.'),
         heading('Disappearing messages'),
         Container(
           decoration: BoxDecoration(

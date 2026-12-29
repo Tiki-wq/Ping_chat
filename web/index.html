@@ -57,6 +57,20 @@
       #loading i { animation: none; }
     }
   </style>
+  <script>
+    // Android and desktop Chrome offer an install box. It is kept here until
+    // someone taps "Add" inside Ping.
+    window.addEventListener('beforeinstallprompt', function (event) {
+      event.preventDefault();
+      window.pingInstall = event;
+      window.dispatchEvent(new Event('ping-install'));
+    });
+    window.addEventListener('appinstalled', function () {
+      window.pingInstall = null;
+      window.pingInstalled = true;
+      window.dispatchEvent(new Event('ping-install'));
+    });
+  </script>
 </head>
 <body>
   <div id="loading" role="status" aria-label="Loading Ping"><i></i><i></i><i></i></div>

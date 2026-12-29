@@ -2,14 +2,14 @@ import 'dart:async';
 
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 
-import '../call_config.dart';
+import 'relay.dart';
 
 /// Whether this device can reach the relay, which makes calls work between
 /// networks that block each other.
 Future<bool> canReachRelay({List<Map<String, dynamic>>? servers}) async {
   final found = Completer<bool>();
   final connection = await rtc.createPeerConnection({
-    'iceServers': servers ?? iceServers,
+    'iceServers': servers ?? await Relay.instance.servers(),
     'iceTransportPolicy': 'relay', // Only routes through the relay count.
   });
   final timer = Timer(const Duration(seconds: 15), () {
