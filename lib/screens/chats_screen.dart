@@ -24,6 +24,7 @@ import '../widgets/emoji_text.dart';
 import '../time_format.dart';
 import '../widgets/add_to_home.dart';
 import '../widgets/avatar.dart';
+import '../widgets/create_button.dart';
 import '../widgets/menu.dart';
 import '../widgets/motion.dart';
 import '../widgets/pin_pad.dart';
@@ -32,7 +33,6 @@ import '../widgets/story_row.dart';
 import 'call_screen.dart';
 import 'chat_screen.dart';
 import 'group_call_screen.dart';
-import 'new_chat_screen.dart';
 import 'profile_screen.dart';
 import 'story_screens.dart';
 
@@ -336,29 +336,11 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _editNote() async {
-    final messenger = ScaffoldMessenger.of(context);
-    final text = await askForText(context,
-        title: 'Your note',
-        value: _me.noteNow,
-        maxLength: 60,
-        message: 'A few words above your photo. Anyone on Ping can see it, '
-            'and it goes away after a day.');
-    if (text == null || text.trim() == _me.noteNow) return;
-    try {
-      await widget.service.setNote(text.trim());
-    } catch (_) {
-      messenger.showSnackBar(const SnackBar(
-          content: Text('Could not save your note. Please try again.')));
-    }
-    _redraw();
+    await editNote(context, widget.service);
+    if (mounted) _redraw();
   }
 
-  void _newStory() {
-    Navigator.of(context).push(CupertinoPageRoute<void>(
-      fullscreenDialog: true,
-      builder: (_) => NewStoryScreen(service: widget.service, chats: _chats),
-    ));
-  }
+  void _newStory() => newStory(context, widget.service, _chats);
 
   void _openStory(List<List<Story>> people, int start) {
     Navigator.of(context).push(CupertinoPageRoute<void>(
@@ -506,17 +488,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     ));
   }
 
-  Future<void> _newChat() async {
-    final id = await Navigator.of(context).push(CupertinoPageRoute<String>(
-      fullscreenDialog: true,
-      builder: (_) => NewChatScreen(
-        service: widget.service,
-        // Only read when this page opens, because every person counts.
-        suggest: () => widget.service.suggestedPeople(_chats),
-      ),
-    ));
-    if (id != null && mounted) _open(id);
-  }
+  Future<void> _newChat() => newChat(context, widget.service, _chats);
 
   List<Conversation> _visible(List<Conversation> all) {
     final q = _filter.trim().toLowerCase();
@@ -639,7 +611,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                     });
                     return ListView.separated(
                       // Room for the feedback button.
-                      padding: const EdgeInsets.only(bottom: 84),
+                      padding: const EdgeInsets.only(bottom: 144),
                       physics: const AlwaysScrollableScrollPhysics(),
                       keyboardDismissBehavior:
                           ScrollViewKeyboardDismissBehavior.onDrag,

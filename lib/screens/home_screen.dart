@@ -8,6 +8,7 @@ import '../chat_locks.dart';
 import '../models.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
+import '../widgets/create_button.dart';
 import '../widgets/feedback_button.dart';
 import '../widgets/menu.dart';
 import 'calls_screen.dart';
@@ -79,6 +80,12 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  Future<void> _create() async {
+    await showCreateMenu(context, widget.service, _chats.value);
+    // A new note shows right away.
+    if (mounted) setState(() {});
+  }
+
   bool _scrolled(UserScrollNotification scroll) {
     if (scroll.metrics.axis != Axis.vertical) return false;
     final small = switch (scroll.direction) {
@@ -136,10 +143,17 @@ class _HomeScreenState extends State<HomeScreen> {
         Positioned(
           right: 16,
           bottom: 14,
-          child: FeedbackButton(
-            isSmall: _smallButton,
-            onTap: () =>
-                giveFeedback(context, widget.service, _NavBar._tabs[_tab].$1),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              CreateButton(onTap: _create),
+              const SizedBox(height: 12),
+              FeedbackButton(
+                isSmall: _smallButton,
+                onTap: () => giveFeedback(
+                    context, widget.service, _NavBar._tabs[_tab].$1),
+              ),
+            ],
           ),
         ),
       ],

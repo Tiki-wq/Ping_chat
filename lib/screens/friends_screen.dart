@@ -263,7 +263,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
     var row = 0;
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.only(bottom: 84),
+      padding: const EdgeInsets.only(bottom: 144),
       children: [
         if (friends.isRefused)
           _note(colors,

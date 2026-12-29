@@ -16,6 +16,7 @@ class NewChatScreen extends StatefulWidget {
     required this.service,
     this.suggest,
     this.addingTo,
+    this.isGroup = false,
   });
 
   final ChatService service;
@@ -26,6 +27,9 @@ class NewChatScreen extends StatefulWidget {
   /// Set when adding people to a group. The screen then returns the people
   /// instead of opening a chat.
   final Conversation? addingTo;
+
+  /// Asks for a name from the start, and for at least two people.
+  final bool isGroup;
 
   @override
   State<NewChatScreen> createState() => _NewChatScreenState();
@@ -156,13 +160,15 @@ class _NewChatScreenState extends State<NewChatScreen> {
         title: Text(
             group != null
                 ? 'Add people'
-                : _selected.length > 1
+                : widget.isGroup || _selected.length > 1
                     ? 'New group'
                     : 'New chat',
             style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
         actions: [
           TextButton(
-            onPressed: _selected.isEmpty || _busy ? null : _start,
+            onPressed: _selected.length < (widget.isGroup ? 2 : 1) || _busy
+                ? null
+                : _start,
             child: Text(group == null ? 'Start' : 'Add',
                 style: const TextStyle(fontSize: 17)),
           ),
@@ -180,7 +186,8 @@ class _NewChatScreenState extends State<NewChatScreen> {
               style: TextStyle(color: colors.text, fontSize: 17),
             ),
           ),
-          if (_selected.isNotEmpty)
+          // In a new group it is always there, so the list doesn't jump.
+          if (widget.isGroup || _selected.isNotEmpty)
             SizedBox(
               height: 46,
               child: ListView(
@@ -195,10 +202,18 @@ class _NewChatScreenState extends State<NewChatScreen> {
                         onDeleted: () => _toggle(user),
                       ),
                     ),
+                  if (widget.isGroup && _selected.length < 2)
+                    Center(
+                      child: Text(
+                          _selected.isEmpty
+                              ? 'Choose at least two people.'
+                              : 'Add one more.',
+                          style: TextStyle(color: colors.secondary)),
+                    ),
                 ],
               ),
             ),
-          if (_selected.length > 1 && group == null)
+          if ((widget.isGroup || _selected.length > 1) && group == null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
               child: TextField(

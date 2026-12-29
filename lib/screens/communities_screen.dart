@@ -43,9 +43,13 @@ AppBar _bar(BuildContext context, String title, {List<Widget>? actions}) {
 
 /// Finds and joins communities for states, schools and everything else.
 class CommunitiesScreen extends StatefulWidget {
-  const CommunitiesScreen({super.key, required this.service});
+  const CommunitiesScreen(
+      {super.key, required this.service, this.create = false});
 
   final ChatService service;
+
+  /// Starts by asking for the name of a new one.
+  final bool create;
 
   @override
   State<CommunitiesScreen> createState() => _CommunitiesScreenState();
@@ -56,6 +60,16 @@ class _CommunitiesScreenState extends State<CommunitiesScreen> {
   CommunityKind _kind = CommunityKind.state;
   String _query = '';
   late Future<List<Community>> _found = _load();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.create) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _create();
+      });
+    }
+  }
 
   Future<List<Community>> _load() => widget.service.communities.find(_kind);
 
