@@ -18,6 +18,7 @@ import 'chat_service.dart';
 import 'group_call_service.dart';
 import 'live_streams.dart';
 import 'push.dart';
+import 'relay.dart';
 import 'shared_list.dart';
 
 /// Data layout in Firestore:
@@ -119,6 +120,7 @@ class FirebaseChatService implements ChatService {
     People.instance.put(user);
     _startFriends();
     Push.instance.start(_token, user.id).ignore();
+    Relay.instance.start(_token);
     _blocksSub = _live.follow(_blocks.snapshots).listen((s) {
       blocked.value = {
         for (final doc in s.docs)

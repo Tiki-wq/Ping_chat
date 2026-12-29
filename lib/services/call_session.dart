@@ -5,8 +5,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 
-import '../call_config.dart';
 import 'call_service.dart';
+import 'relay.dart';
 
 /// Emojis you can send during a call. Anything else is ignored.
 const callReactions = ['❤️', '😂', '👏', '🔥', '👍', '😮'];
@@ -106,6 +106,7 @@ class CallSession extends ChangeNotifier {
 
   /// Closes an incoming call if the caller gives up before it is answered.
   void watchIncoming() {
+    Relay.instance.servers().ignore(); // Ready by the time you answer.
     _watch();
     // The caller's phone may have died, and then nobody else would stop it.
     _ringTimer =
@@ -206,6 +207,7 @@ class CallSession extends ChangeNotifier {
   }
 
   Future<void> _prepare() async {
+    final servers = Relay.instance.servers();
     await localView.initialize();
     await remoteView.initialize();
     _viewsReady = true;
@@ -220,7 +222,7 @@ class CallSession extends ChangeNotifier {
     _localStream = stream;
     if (video) localView.srcObject = stream;
 
-    final peer = await rtc.createPeerConnection({'iceServers': iceServers});
+    final peer = await rtc.createPeerConnection({'iceServers': await servers});
     if (isOver) {
       await peer.close();
       return;
