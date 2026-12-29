@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier, setEquals;
 import '../feedback.dart';
 import '../hidden_chats.dart';
 import '../games/match.dart';
+import '../daily_limit.dart';
 import '../models.dart';
 import '../nicknames.dart';
 import '../people.dart';
@@ -88,6 +89,13 @@ class FirebaseChatService implements ChatService {
 
   @override
   final ValueNotifier<bool> offline = ValueNotifier(false);
+
+  @override
+  Future<void> checkLimit() => _db.runTransaction(
+      // Only a transaction is told the reason. Other reads just wait.
+      (t) => DailyLimit.noting(() => t.get(_db.collection('users').doc(_uid))),
+      timeout: const Duration(seconds: 15),
+      maxAttempts: 1);
 
   CollectionReference<Map<String, dynamic>> get _saved =>
       _db.collection('users').doc(_uid).collection('saved');
