@@ -38,6 +38,9 @@ import 'shared_list.dart';
 ///   users/{uid}/private/names            your own names for people
 ///   users/{uid}/private/wall_{chat}      your own wallpaper of a chat
 ///   users/{uid}/stories/{id}            stories, with photo and views below
+///   users/{uid}/pictures/{0 to 5}       the pictures on a profile
+///   profiles/{uid}                      a copy of a public profile, which
+///                                       people without an account can read
 ///   users/{uid}/friends/{uid}           one document for each friend
 ///   friendRequests/{from}_{to}          requests nobody answered yet
 ///   follows/{from}_{to}                 who follows whom
@@ -157,6 +160,7 @@ class FirebaseChatService implements ChatService {
     Wallpapers.instance.start(this);
     _chatList.clear();
     _openMessages.clear();
+    _pictures.clear();
     _blocksSub?.cancel();
     _blocksSub = null;
     blocked.value = const {};
@@ -276,12 +280,30 @@ class FirebaseChatService implements ChatService {
     // signed in, so the sign-in page would be wrong.
     _me = await loadUser(user.uid);
     _startPeople();
+    _noteName().ignore();
   }
+
+  /// What the search by name looks at. Only written when it is not right yet,
+  /// and people can still be found by username without it.
+  Future<void> _noteName() async {
+    final me = _me;
+    if (me == null || _searchName == me.name.toLowerCase()) return;
+    await _db
+        .collection('users')
+        .doc(me.id)
+        .update({'searchName': me.name.toLowerCase()});
+    _searchName = me.name.toLowerCase();
+  }
+
+  String? _searchName;
 
   @override
   Future<AppUser?> loadUser(String uid) async {
     final doc = await _db.collection('users').doc(uid).get();
     final data = doc.data();
+    if (uid == _auth.currentUser?.uid) {
+      _searchName = data?['searchName'] as String?;
+    }
     return data == null ? null : _userFrom(uid, data);
   }
 
@@ -293,6 +315,7 @@ class FirebaseChatService implements ChatService {
         photo: (data['photo'] as Blob?)?.bytes,
         hidesSeen: data['hidesSeen'] as bool? ?? false,
         hidesFriends: data['hidesFriends'] as bool? ?? false,
+        isPublic: data['isPublic'] as bool? ?? false,
         banner: (data['banner'] as num?)?.toInt() ?? 0,
         note: data['note'] as String? ?? '',
         noteAt: data['noteAt'] == null ? null : _time(data['noteAt']),
@@ -317,25 +340,138 @@ class FirebaseChatService implements ChatService {
     int banner = 0,
   }) async {
     final me = _me!;
+    final now =
+        me.copyWith(name: name, bio: bio, photo: () => photo, banner: banner);
     try {
-      await _db.collection('users').doc(me.id).update({
+      final batch = _db.batch();
+      batch.update(_db.collection('users').doc(me.id), {
         'name': name,
         'bio': bio,
         'photo': photo == null ? FieldValue.delete() : Blob(photo),
         // Only when it changes, so the rest still saves with older rules.
         if (banner != me.banner) 'banner': banner,
       });
+      if (me.isPublic) batch.set(_profiles.doc(me.id), _publicCopy(now));
+      await batch.commit();
     } on FirebaseException catch (e) {
       throw ChatException(e.code == 'permission-denied'
           ? 'Firebase refused the change. Publish the new Firestore rules.'
           : 'Could not save your profile. Check your connection.');
     }
     // Same person, so the screens stay as they are and only redraw.
-    _me = me.copyWith(name: name, bio: bio, photo: () => photo, banner: banner);
+    _me = now;
     _calls?.me = _me!;
     People.instance.put(_me!);
     _authChanges.add(_me);
-    if (name != me.name) await _renameInChats(name);
+    if (name != me.name) {
+      _noteName().ignore();
+      await _renameInChats(name);
+    }
+  }
+
+  // ------------------------------------------------------- public profiles
+
+  CollectionReference<Map<String, dynamic>> get _profiles =>
+      _db.collection('profiles');
+
+  CollectionReference<Map<String, dynamic>> _picturesOf(String userId) =>
+      _db.collection('users').doc(userId).collection('pictures');
+
+  /// Kept until you sign out, so opening a profile twice reads it once.
+  final Map<String, List<ProfilePicture>> _pictures = {};
+
+  /// Only what everyone may see. Birthdays, notes and settings stay out.
+  Map<String, Object> _publicCopy(AppUser user) => {
+        'name': user.name,
+        'username': user.username,
+        'bio': user.bio,
+        'banner': user.banner,
+        if (user.photo != null) 'photo': Blob(user.photo!),
+      };
+
+  static ChatException _profileError(FirebaseException e) => ChatException(e
+              .code ==
+          'permission-denied'
+      ? 'Public profiles are not switched on yet. Publish the new Firestore rules.'
+      : 'That did not go through. Check your connection.');
+
+  @override
+  Future<void> setPublic(bool isPublic) async {
+    final me = _me!;
+    final batch = _db.batch()
+      ..update(_db.collection('users').doc(me.id), {'isPublic': isPublic});
+    if (isPublic) {
+      batch.set(_profiles.doc(me.id), _publicCopy(me));
+    } else {
+      batch.delete(_profiles.doc(me.id));
+    }
+    try {
+      await batch.commit();
+    } on FirebaseException catch (e) {
+      throw _profileError(e);
+    }
+    _me = _me!.copyWith(isPublic: isPublic);
+    People.instance.put(_me!);
+    _authChanges.add(_me);
+  }
+
+  @override
+  Future<AppUser?> publicProfile(String username) async {
+    final q = username.trim().toLowerCase().replaceFirst('@', '');
+    if (!RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(q)) return null;
+    final owner = await _db.collection('usernames').doc(q).get();
+    final id = owner.data()?['uid'] as String?;
+    if (id == null) return null;
+    final data = (await _profiles.doc(id).get()).data();
+    return data == null ? null : _userFrom(id, data).copyWith(isPublic: true);
+  }
+
+  @override
+  Future<List<ProfilePicture>> pictures(String userId) async {
+    final known = _pictures[userId];
+    if (known != null) return known;
+    final found = await _picturesOf(userId).limit(ProfilePicture.max).get();
+    return _pictures[userId] = [
+      for (final d in found.docs)
+        _orNull(() => ProfilePicture(
+            id: d.id,
+            bytes: (d.data()['bytes'] as Blob).bytes,
+            at: _time(d.data()['at']))),
+    ].nonNulls.toList()
+      ..sort((a, b) => b.at.compareTo(a.at));
+  }
+
+  @override
+  Future<void> addPicture(Uint8List bytes) async {
+    final mine = await pictures(_uid);
+    final id = ProfilePicture.freeId(mine);
+    if (id == null) {
+      throw const ChatException('Your profile is full. Remove one first.');
+    }
+    try {
+      await _picturesOf(_uid)
+          .doc(id)
+          .set({'bytes': Blob(bytes), 'at': FieldValue.serverTimestamp()});
+    } on FirebaseException catch (e) {
+      throw _profileError(e);
+    }
+    _pictures[_uid] = [
+      ProfilePicture(id: id, bytes: bytes, at: DateTime.now()),
+      ...mine,
+    ];
+  }
+
+  @override
+  Future<void> removePicture(String pictureId) async {
+    try {
+      await _picturesOf(_uid).doc(pictureId).delete();
+    } on FirebaseException catch (e) {
+      throw _profileError(e);
+    }
+    _pictures[_uid] = [
+      for (final p in _pictures[_uid] ?? const <ProfilePicture>[])
+        if (p.id != pictureId) p,
+    ];
   }
 
   /// Every chat keeps a copy of its members' names.
@@ -378,6 +514,8 @@ class FirebaseChatService implements ChatService {
           : 'Could not create your account. Please try again.');
     }
     _setMe(AppUser(id: user.uid, name: name, username: username));
+    _searchName = null;
+    _noteName().ignore();
   }
 
   @override
@@ -395,6 +533,7 @@ class FirebaseChatService implements ChatService {
         throw const ChatException('This account has no profile.');
       }
       _setMe(profile);
+      _noteName().ignore();
     } on FirebaseAuthException catch (e) {
       throw ChatException(_authMessage(e));
     } on FirebaseException {
@@ -457,6 +596,10 @@ class FirebaseChatService implements ChatService {
         for (final doc in (await _saved.get()).docs) {
           await doc.reference.delete();
         }
+        for (var i = 0; i < ProfilePicture.max; i++) {
+          await _picturesOf(me.id).doc('$i').delete();
+        }
+        await _profiles.doc(me.id).delete();
       } on FirebaseException catch (e) {
         if (!_isRefused(e)) rethrow;
       }
@@ -1266,16 +1409,22 @@ class FirebaseChatService implements ChatService {
   Future<List<AppUser>> searchUsers(String query) async {
     final q = query.trim().toLowerCase().replaceFirst('@', '');
     if (q.isEmpty) return [];
-    final result = await _db
-        .collection('users')
-        .where('username', isGreaterThanOrEqualTo: q)
-        .where('username', isLessThan: '$q\uf8ff')
-        .limit(20)
-        .get();
-    return result.docs
-        .where((d) => d.id != _uid)
-        .map((d) => _userFrom(d.id, d.data()))
-        .toList()
+    Future<List<QueryDocumentSnapshot<Map<String, dynamic>>>> startsWith(
+            String field) async =>
+        (await _db
+                .collection('users')
+                .where(field, isGreaterThanOrEqualTo: q)
+                .where(field, isLessThan: '$q\uf8ff')
+                .limit(10)
+                .get())
+            .docs;
+    // The same person can be in both, so each id is used once.
+    final found =
+        await Future.wait([startsWith('username'), startsWith('searchName')]);
+    return {
+      for (final d in found.expand((docs) => docs))
+        if (d.id != _uid) d.id: _userFrom(d.id, d.data()),
+    }.values.toList()
       ..forEach(People.instance.put)
       ..removeWhere((u) => blocked.value.containsKey(u.id));
   }

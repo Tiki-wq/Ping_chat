@@ -149,8 +149,22 @@ abstract class ChatService {
     int banner = 0,
   });
 
+  /// Finds people by the start of their username or their name.
   Future<List<AppUser>> searchUsers(String query);
   Future<AppUser?> findByUsername(String username);
+
+  /// Lets anyone with the link see your profile, or only people on Ping.
+  Future<void> setPublic(bool isPublic);
+
+  /// A public profile, also for somebody who is not signed in. Null if there
+  /// is none with that name, or if it is not public.
+  Future<AppUser?> publicProfile(String username);
+
+  /// The pictures on a profile, newest first. Only for public profiles, your
+  /// friends and yourself.
+  Future<List<ProfilePicture>> pictures(String userId);
+  Future<void> addPicture(Uint8List bytes);
+  Future<void> removePicture(String pictureId);
 
   /// People you have not chatted with yet: those who share a group with you
   /// come first, then others who use the app.
