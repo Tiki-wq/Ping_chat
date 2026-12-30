@@ -6,7 +6,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 // The public key of the Firebase project, which is also in the old website.
-const FIREBASE_KEY = Deno.env.get('FIREBASE_KEY')!;
+const FIREBASE_KEY = 'AIzaSyD79yGaXNj40hKhRcdWMSg9Yxk8h_BIY8Q';
 
 const headers = {
   'access-control-allow-origin': '*',

@@ -1,0 +1,1 @@
+{"private":true,"type":"module","scripts":{"test":"node privacy.mjs && node live.mjs"},"dependencies":{"@electric-sql/pglite":"*"}}
