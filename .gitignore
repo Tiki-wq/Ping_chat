@@ -54,3 +54,8 @@ key.properties
 
 # Cloud Functions packages
 node_modules/
+
+# Private: copies of chats and keys
+/move/data/
+*service-account*.json
+*firebase-adminsdk*.json
