@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -10,22 +9,28 @@ import 'chat_locks.dart';
 import 'config.dart';
 import 'data_saver.dart';
 import 'drafts.dart';
-import 'firebase_options.dart';
+import 'db/db.dart';
 import 'models.dart';
 import 'ongoing_call.dart';
 import 'screens/auth_screen.dart';
 import 'screens/home_screen.dart';
+import 'screens/new_password_screen.dart';
 import 'screens/splash_screen.dart';
 import 'services/chat_service.dart';
 import 'services/demo_chat_service.dart';
-import 'services/firebase_chat_service.dart';
+import 'services/online_chat_service.dart';
 import 'services/screen_watch.dart';
 import 'sounds.dart';
+import 'supabase_config.dart';
 import 'theme.dart';
 import 'wallpapers.dart';
 import 'widgets/call_window.dart';
 
+/// The address of the page. Read before Flutter changes it.
+Uri? _openedWith;
+
 void main() {
+  if (kIsWeb) _openedWith = Uri.base;
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const PingStart());
 }
@@ -35,6 +40,9 @@ class PingStart extends StatefulWidget {
   const PingStart({super.key, this.load = _loadService});
 
   final Future<ChatService> Function() load;
+
+  /// Kept while trying again, so there is never more than one.
+  static OnlineChatService? _online;
 
   static Future<ChatService> _loadService() async {
     await Future.wait([
@@ -46,14 +54,14 @@ class PingStart extends StatefulWidget {
     ]);
     // In case Ping was closed while a view once photo was open.
     ScreenWatch.instance.protect(false).ignore();
-    if (!useFirebase) return DemoChatService();
-    if (Firebase.apps.isEmpty) {
-      await Firebase.initializeApp(
-          options: DefaultFirebaseOptions.currentPlatform);
-    }
-    final firebase = FirebaseChatService();
-    await firebase.restoreSession();
-    return firebase;
+    if (!isOnline) return DemoChatService();
+    final online = _online ??= () {
+      Db.instance = Db(Server(supabaseUrl, supabaseKey));
+      return OnlineChatService();
+    }();
+    await online.restoreSession(_openedWith);
+    _openedWith = null;
+    return online;
   }
 
   @override
@@ -153,10 +161,15 @@ class _PingAppState extends State<PingApp> with WidgetsBindingObserver {
               duration: const Duration(milliseconds: 350),
               child: user == null
                   ? AuthScreen(service: widget.service)
-                  : HomeScreen(
+                  : ValueListenableBuilder(
                       key: ValueKey(user.id),
-                      service: widget.service,
-                      addUsername: _addUsername),
+                      valueListenable: widget.service.needsPassword,
+                      builder: (_, needsPassword, __) => needsPassword
+                          ? NewPasswordScreen(service: widget.service)
+                          : HomeScreen(
+                              service: widget.service,
+                              addUsername: _addUsername),
+                    ),
             );
           },
         ),

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
+import '../db/db.dart';
 
 import '../models.dart';
 import 'live_streams.dart';
@@ -99,10 +99,9 @@ class FirebaseCommunityService implements CommunityService {
 
   static const _shown = 40;
 
-  FirebaseFirestore get _db => FirebaseFirestore.instance;
-  CollectionReference<Map<String, dynamic>> get _all =>
-      _db.collection('communities');
-  CollectionReference<Map<String, dynamic>> get _joined =>
+  Db get _db => Db.instance;
+  CollectionReference get _all => _db.collection('communities');
+  CollectionReference get _joined =>
       _db.collection('users').doc(_me.id).collection('communities');
 
   static Community? _from(String id, Map<String, dynamic> d) {
@@ -176,8 +175,7 @@ class FirebaseCommunityService implements CommunityService {
   Future<int> size(String id) async =>
       (await _all.doc(id).collection('members').count().get()).count ?? 0;
 
-  CollectionReference<Map<String, dynamic>> _posts(String id) =>
-      _all.doc(id).collection('posts');
+  CollectionReference _posts(String id) => _all.doc(id).collection('posts');
 
   @override
   Stream<List<CommunityPost>> posts(String id) => _live

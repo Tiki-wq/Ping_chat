@@ -2,14 +2,12 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import '../db/db.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier, setEquals;
 
 import '../feedback.dart';
 import '../hidden_chats.dart';
 import '../games/match.dart';
-import '../daily_limit.dart';
 import '../models.dart';
 import '../nicknames.dart';
 import '../people.dart';
@@ -17,6 +15,7 @@ import '../truth_or_dare.dart';
 import '../wallpapers.dart';
 import 'announce.dart';
 import 'call_service.dart';
+import '../supabase_config.dart';
 import 'chat_service.dart';
 import 'community_service.dart';
 import 'game_service.dart';
@@ -42,9 +41,26 @@ import 'shared_list.dart';
 ///   friendRequests/{from}_{to}          requests nobody answered yet
 ///   follows/{from}_{to}                 who follows whom
 ///   devices/{token}                      phones that get notifications
-class FirebaseChatService implements ChatService {
-  final _auth = FirebaseAuth.instance;
-  final _db = FirebaseFirestore.instance;
+class OnlineChatService implements ChatService {
+  OnlineChatService() {
+    _server.session.addListener(_sessionChanged);
+    _db.line.isOpen.addListener(_lineChanged);
+  }
+
+  final _db = Db.instance;
+  late final _server = _db.server;
+
+  /// The sign-in can also end by itself, such as after a new password.
+  void _sessionChanged() {
+    if (_server.session.value == null && _me != null) {
+      Push.instance.stop().ignore();
+      _setMe(null);
+      _db.close();
+    }
+  }
+
+  void _lineChanged() => offline.value = _me != null && !_db.line.isOpen.value;
+
   final _authChanges = StreamController<AppUser?>.broadcast();
 
   final _live = LiveStreams();
@@ -53,15 +69,14 @@ class FirebaseChatService implements ChatService {
 
   String get _uid => _me!.id;
 
-  CollectionReference<Map<String, dynamic>> get _conversations =>
-      _db.collection('conversations');
+  CollectionReference get _conversations => _db.collection('conversations');
 
   @override
   bool get isDemo => false;
 
   CallService? _calls;
 
-  Future<String?> _token() async => _auth.currentUser?.getIdToken();
+  Future<String?> _token() => _server.token();
 
   @override
   CallService? get calls {
@@ -90,14 +105,7 @@ class FirebaseChatService implements ChatService {
   @override
   final ValueNotifier<bool> offline = ValueNotifier(false);
 
-  @override
-  Future<void> checkLimit() => _db.runTransaction(
-      // Only a transaction is told the reason. Other reads just wait.
-      (t) => DailyLimit.noting(() => t.get(_db.collection('users').doc(_uid))),
-      timeout: const Duration(seconds: 15),
-      maxAttempts: 1);
-
-  CollectionReference<Map<String, dynamic>> get _saved =>
+  CollectionReference get _saved =>
       _db.collection('users').doc(_uid).collection('saved');
 
   @override
@@ -203,11 +211,10 @@ class FirebaseChatService implements ChatService {
   StreamSubscription<Object?>? _hiddenSub;
   StreamSubscription<Object?>? _namesSub;
 
-  CollectionReference<Map<String, dynamic>> get _private =>
+  CollectionReference get _private =>
       _db.collection('users').doc(_uid).collection('private');
 
-  DocumentReference<Map<String, dynamic>> get _hiddenDoc =>
-      _private.doc('hidden');
+  DocumentReference get _hiddenDoc => _private.doc('hidden');
 
   @override
   Future<void> setNickname(String userId, String name) =>
@@ -256,25 +263,49 @@ class FirebaseChatService implements ChatService {
 
   @override
   Future<void> checkPassword(String password) async {
-    final user = _auth.currentUser!;
     try {
-      await user.reauthenticateWithCredential(
-          EmailAuthProvider.credential(email: user.email!, password: password));
-    } on FirebaseAuthException catch (e) {
-      throw ChatException(
-          e.code == 'invalid-credential' || e.code == 'wrong-password'
-              ? 'That password is not right.'
-              : _authMessage(e));
+      await _server.checkPassword(password);
+    } on DbException catch (e) {
+      throw ChatException(e.code == 'invalid-credential'
+          ? 'That password is not right.'
+          : _authMessage(e));
     }
   }
 
-  /// Call once at startup, so people stay signed in between launches.
-  Future<void> restoreSession() async {
-    final user = await _auth.authStateChanges().first;
-    if (user == null) return;
+  @override
+  final ValueNotifier<bool> needsPassword = ValueNotifier(false);
+
+  @override
+  Future<void> changePassword(String password) async {
+    try {
+      await _server.token();
+      await _server.changePassword(password);
+      needsPassword.value = false;
+    } on DbException catch (e) {
+      throw ChatException(_authMessage(e));
+    }
+  }
+
+  /// Call once at startup, so people stay signed in between launches. The
+  /// [link] is the address that Ping was opened with.
+  Future<void> restoreSession([Uri? link]) async {
+    await _server.restore();
+    final from = Uri.splitQueryString(link?.fragment ?? '');
+    if (from['type'] == 'recovery' && from['refresh_token'] != null) {
+      try {
+        await _server.useLink(from['refresh_token']!);
+        needsPassword.value = true;
+      } on DbException catch (e) {
+        if (e.isPassing) rethrow;
+        // Used before, or too old. They can ask for a new one.
+      }
+    }
+    final session = _server.session.value;
+    if (session == null) return;
+    _db.open();
     // A failure goes to the splash, which offers to try again. You are still
     // signed in, so the sign-in page would be wrong.
-    _me = await loadUser(user.uid);
+    _me = await loadUser(session.uid);
     _startPeople();
   }
 
@@ -325,7 +356,7 @@ class FirebaseChatService implements ChatService {
         // Only when it changes, so the rest still saves with older rules.
         if (banner != me.banner) 'banner': banner,
       });
-    } on FirebaseException catch (e) {
+    } on DbException catch (e) {
       throw ChatException(e.code == 'permission-denied'
           ? 'Firebase refused the change. Publish the new Firestore rules.'
           : 'Could not save your profile. Check your connection.');
@@ -355,29 +386,32 @@ class FirebaseChatService implements ChatService {
     required String email,
     required String password,
   }) async {
-    final User user;
     try {
-      final result = await _auth.createUserWithEmailAndPassword(
-          email: email, password: password);
-      user = result.user!;
-    } on FirebaseAuthException catch (e) {
+      await _server.signUp(email, password);
+    } on DbException catch (e) {
       throw ChatException(_authMessage(e));
     }
+    final uid = _server.session.value!.uid;
+    _db.open();
     try {
       // Both documents are saved together or not at all. The security rules
       // refuse the save if somebody already owns the username.
       final batch = _db.batch();
-      batch.set(_db.collection('usernames').doc(username), {'uid': user.uid});
-      batch.set(_db.collection('users').doc(user.uid),
+      batch.set(_db.collection('usernames').doc(username), {'uid': uid});
+      batch.set(_db.collection('users').doc(uid),
           {'name': name, 'username': username});
-      await batch.commit();
-    } on FirebaseException catch (e) {
-      await user.delete();
-      throw ChatException(e.code == 'permission-denied'
+      await batch.commit().timeout(const Duration(seconds: 25));
+    } catch (e) {
+      try {
+        await _server.call('delete_my_account', const {});
+      } catch (_) {}
+      _db.close();
+      await _server.signOut();
+      throw ChatException(e is DbException && e.code == 'permission-denied'
           ? 'That username is taken. Try another one.'
           : 'Could not create your account. Please try again.');
     }
-    _setMe(AppUser(id: user.uid, name: name, username: username));
+    _setMe(AppUser(id: uid, name: name, username: username));
   }
 
   @override
@@ -387,19 +421,25 @@ class FirebaseChatService implements ChatService {
   @override
   Future<void> signIn({required String email, required String password}) async {
     try {
-      final result = await _auth.signInWithEmailAndPassword(
-          email: email, password: password);
-      final profile = await loadUser(result.user!.uid);
-      if (profile == null) {
-        await _auth.signOut();
-        throw const ChatException('This account has no profile.');
-      }
-      _setMe(profile);
-    } on FirebaseAuthException catch (e) {
+      await _server.signIn(email, password);
+    } on DbException catch (e) {
       throw ChatException(_authMessage(e));
-    } on FirebaseException {
+    }
+    _db.open();
+    AppUser? profile;
+    try {
+      profile = await loadUser(_server.session.value!.uid);
+    } on DbException {
+      _db.close();
+      await _server.signOut();
       throw const ChatException('Could not load your profile. Try again.');
     }
+    if (profile == null) {
+      _db.close();
+      await _server.signOut();
+      throw const ChatException('This account has no profile.');
+    }
+    _setMe(profile);
   }
 
   @override
@@ -409,22 +449,21 @@ class FirebaseChatService implements ChatService {
       await setOnline(false).timeout(const Duration(seconds: 3));
     } catch (_) {}
     _setMe(null);
-    await _auth.signOut();
+    _db.close();
+    await _server.signOut();
   }
 
   @override
   Future<void> resetPassword(String email) async {
     try {
-      await _auth.sendPasswordResetEmail(email: email);
-    } on FirebaseAuthException catch (e) {
-      // Never says whether an email has an account.
-      if (e.code != 'user-not-found') throw ChatException(_authMessage(e));
+      await _server.sendReset(email, pingAddress);
+    } on DbException catch (e) {
+      throw ChatException(_authMessage(e));
     }
   }
 
   @override
   Future<void> deleteAccount(String password) async {
-    final user = _auth.currentUser!;
     final me = _me!;
     await checkPassword(password);
     try {
@@ -457,7 +496,7 @@ class FirebaseChatService implements ChatService {
         for (final doc in (await _saved.get()).docs) {
           await doc.reference.delete();
         }
-      } on FirebaseException catch (e) {
+      } on DbException catch (e) {
         if (!_isRefused(e)) rethrow;
       }
       await Push.instance.stop();
@@ -466,14 +505,15 @@ class FirebaseChatService implements ChatService {
       batch.delete(_db.collection('usernames').doc(me.username));
       batch.delete(_db.collection('users').doc(me.id));
       await batch.commit();
-      await user.delete();
-    } on FirebaseException catch (_) {
+      await _server.call('delete_my_account', const {});
+    } on DbException catch (_) {
       Push.instance.start(_token, me.id).ignore();
       throw const ChatException(
           'Your account was not fully deleted. Please try again.');
     }
     _setMe(null);
-    await _auth.signOut();
+    _db.close();
+    await _server.signOut();
   }
 
   // ------------------------------------------------- blocking and reporting
@@ -482,7 +522,7 @@ class FirebaseChatService implements ChatService {
   final ValueNotifier<Map<String, String>> blocked = ValueNotifier(const {});
   StreamSubscription<Object?>? _blocksSub;
 
-  CollectionReference<Map<String, dynamic>> get _blocks =>
+  CollectionReference get _blocks =>
       _db.collection('users').doc(_uid).collection('blocks');
 
   @override
@@ -527,8 +567,7 @@ class FirebaseChatService implements ChatService {
 
   // --------------------------------------------------------------- feedback
 
-  CollectionReference<Map<String, dynamic>> get _feedback =>
-      _db.collection('feedback');
+  CollectionReference get _feedback => _db.collection('feedback');
 
   @override
   Future<void> sendFeedback(NewFeedback note) {
@@ -640,11 +679,10 @@ class FirebaseChatService implements ChatService {
   Map<String, Set<String>>? _circle;
   DateTime _circleAt = DateTime.now();
 
-  CollectionReference<Map<String, dynamic>> _friendsOf(String userId) =>
+  CollectionReference _friendsOf(String userId) =>
       _db.collection('users').doc(userId).collection('friends');
 
-  CollectionReference<Map<String, dynamic>> get _requests =>
-      _db.collection('friendRequests');
+  CollectionReference get _requests => _db.collection('friendRequests');
 
   void _stopFriends() {
     for (final sub in _friendSubs) {
@@ -673,8 +711,7 @@ class FirebaseChatService implements ChatService {
       );
     }
 
-    void follow(Query<Map<String, dynamic>> query,
-        void Function(QuerySnapshot<Map<String, dynamic>>) use) {
+    void follow(Query query, void Function(QuerySnapshot) use) {
       _friendSubs.add(_live
           .follow(query.snapshots, retry: (e) => !_isRefused(e))
           .listen((s) {
@@ -703,8 +740,7 @@ class FirebaseChatService implements ChatService {
   @override
   final ValueNotifier<Follows> follows = ValueNotifier(const Follows());
 
-  CollectionReference<Map<String, dynamic>> get _follows =>
-      _db.collection('follows');
+  CollectionReference get _follows => _db.collection('follows');
 
   void _startFollows() {
     final uid = _uid;
@@ -784,7 +820,7 @@ class FirebaseChatService implements ChatService {
   }
 
   bool _isRefused(Object e) =>
-      e is FirebaseException && e.code == 'permission-denied';
+      e is DbException && e.code == 'permission-denied';
 
   @override
   Future<void> addFriend(String userId) {
@@ -993,28 +1029,16 @@ class FirebaseChatService implements ChatService {
             : Presence(isOpen: d['open'] == true, at: _time(d['at']));
       });
 
-  String _authMessage(FirebaseAuthException e) {
-    switch (e.code) {
-      case 'email-already-in-use':
-        return 'An account already uses that email.';
-      case 'invalid-email':
-        return 'That email address is not valid.';
-      case 'weak-password':
-        return 'Choose a stronger password.';
-      case 'user-not-found':
-      case 'wrong-password':
-      case 'invalid-credential':
-        return 'Wrong email or password.';
-      case 'network-request-failed':
-        return 'No internet connection.';
-      case 'too-many-requests':
-        return 'Too many attempts. Wait a little and try again.';
-      case 'operation-not-allowed':
-        return 'Turn on Email/Password sign-in in the Firebase console.';
-      default:
-        return e.message ?? 'Something went wrong. Please try again.';
-    }
-  }
+  String _authMessage(DbException e) => switch (e.code) {
+        'email-already-in-use' => 'An account already uses that email.',
+        'invalid-email' => 'That email address is not valid.',
+        'weak-password' => 'Choose a stronger password.',
+        'invalid-credential' => 'Wrong email or password.',
+        'unavailable' => 'No internet connection.',
+        'too-many-requests' =>
+          'Too many attempts. Wait a little and try again.',
+        _ => 'Something went wrong. Please try again.',
+      };
 
   // A server time is null for a moment on the phone that wrote it.
   DateTime _time(Object? value) =>
@@ -1143,7 +1167,7 @@ class FirebaseChatService implements ChatService {
         : GameCard(step, answers: value['answers'] as String? ?? '');
   }
 
-  Message _messageFrom(DocumentSnapshot<Map<String, dynamic>> doc) {
+  Message _messageFrom(DocumentSnapshot doc) {
     final d = doc.data()!;
     return Message(
       id: doc.id,
@@ -1177,12 +1201,9 @@ class FirebaseChatService implements ChatService {
   @override
   Stream<List<Conversation>> conversations() {
     final mine = _conversations.where('members', arrayContains: _uid);
-    // Firestore says when it only has its own copy, which means that there is
-    // no connection.
     return _live
         .follow(() => mine.snapshots(includeMetadataChanges: true))
         .map((s) {
-      offline.value = s.metadata.isFromCache;
       final list = [
         for (final d in s.docs)
           _orNull(() => _conversationFrom(d.id, d.data())),
@@ -1207,23 +1228,16 @@ class FirebaseChatService implements ChatService {
         .get(const GetOptions(source: Source.server))
         .timeout(Duration(seconds: seconds));
 
-    // A phone that slept can keep a dead connection open for minutes. Turning
-    // the network off and on makes Firestore connect again and catch up, but
-    // then everything on screen is checked again, which counts as reads. So
-    // only if there is no answer. Not during a call, which is set up over the
-    // same connection.
+    // A phone that slept can keep a dead connection open for a while. Not
+    // during a call, which is set up over the same connection.
     var works = true;
     try {
       await ask(4);
     } catch (_) {
       works = false;
     }
-    if (!works && !(_calls?.busy ?? false)) {
-      try {
-        await _db.disableNetwork();
-      } finally {
-        await _db.enableNetwork();
-      }
+    if (!(_calls?.busy ?? false)) {
+      works ? _db.line.check() : _db.reconnect();
     }
     _live.restartStopped();
     if (friends.value.isRefused || follows.value.isRefused) {
@@ -1332,7 +1346,7 @@ class FirebaseChatService implements ChatService {
   Future<List<Suggestion>> _somePeople(
       int wanted, bool Function(String id) fits) async {
     final found = <String, Suggestion>{};
-    void addAll(QuerySnapshot<Map<String, dynamic>> result) {
+    void addAll(QuerySnapshot result) {
       for (final doc in result.docs) {
         if (found.length < wanted && fits(doc.id)) {
           found.putIfAbsent(doc.id,
@@ -1346,8 +1360,8 @@ class FirebaseChatService implements ChatService {
     final random = Random();
     final start =
         List.generate(4, (_) => letters[random.nextInt(letters.length)]).join();
-    final byId = _db.collection('users').orderBy(FieldPath.documentId);
-    addAll(await byId.startAt([start]).limit(12).get());
+    final byId = _db.collection('users');
+    addAll(await byId.startAtId(start).limit(12).get());
     if (found.length < wanted) addAll(await byId.limit(12).get());
     return found.values.toList();
   }
@@ -1551,7 +1565,7 @@ class FirebaseChatService implements ChatService {
     try {
       final saved = await media.get(const GetOptions(source: Source.server));
       photo = (saved.data()!['bytes'] as Blob).bytes;
-    } on FirebaseException catch (e) {
+    } on DbException catch (e) {
       throw ChatException(e.code == 'permission-denied'
           ? 'This photo was already opened.'
           : 'Could not load the photo. Check your connection.');
@@ -1567,8 +1581,7 @@ class FirebaseChatService implements ChatService {
     return photo;
   }
 
-  void _deleteMedia(WriteBatch batch,
-      DocumentReference<Map<String, dynamic>> ref, Message message) {
+  void _deleteMedia(WriteBatch batch, DocumentReference ref, Message message) {
     if (message.isOnce) batch.delete(ref.collection('media').doc('once'));
     for (var i = 0; i < (message.voice?.parts ?? 0); i++) {
       batch.delete(ref.collection('media').doc('voice$i'));
@@ -1747,7 +1760,7 @@ class FirebaseChatService implements ChatService {
 
   // ---------------------------------------------------------------- stories
 
-  CollectionReference<Map<String, dynamic>> _storiesOf(String userId) =>
+  CollectionReference _storiesOf(String userId) =>
       _db.collection('users').doc(userId).collection('stories');
 
   Story _storyFrom(String ownerId, String id, Map<String, dynamic> d) => Story(
@@ -1778,7 +1791,7 @@ class FirebaseChatService implements ChatService {
               .follow(current.snapshots,
                   // Not shared with me: trying again would not help.
                   retry: (e) =>
-                      e is! FirebaseException || e.code != 'permission-denied')
+                      e is! DbException || e.code != 'permission-denied')
               .listen((s) {
             found[id] = [
               for (final d in s.docs) _storyFrom(id, d.id, d.data())
@@ -1840,7 +1853,7 @@ class FirebaseChatService implements ChatService {
           .limit(1)
           .get();
       if (mine.docs.isNotEmpty) await ref.update({'spoke.$_uid': true});
-    } on FirebaseException catch (_) {}
+    } on DbException catch (_) {}
   }
 
   @override

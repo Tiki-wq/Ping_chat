@@ -24,8 +24,9 @@ abstract class ChatService {
   /// True while there is no connection.
   ValueListenable<bool> get offline;
 
-  /// Reads one thing from the server, so DailyLimit can note why it fails.
-  Future<void> checkLimit();
+  /// True after opening the link from a "forgot password" email.
+  ValueListenable<bool> get needsPassword;
+  Future<void> changePassword(String password);
 
   /// The signed-in user, or null.
   AppUser? get me;

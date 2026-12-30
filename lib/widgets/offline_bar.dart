@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 
-import '../daily_limit.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
 
@@ -25,23 +24,14 @@ class _OfflineBarState extends State<OfflineBar> {
   void initState() {
     super.initState();
     widget.service.offline.addListener(_changed);
-    DailyLimit.isReached.addListener(_redraw);
     _changed();
   }
 
   @override
   void dispose() {
     widget.service.offline.removeListener(_changed);
-    DailyLimit.isReached.removeListener(_redraw);
     _wait?.cancel();
     super.dispose();
-  }
-
-  void _redraw() {
-    // Not during a screen update.
-    scheduleMicrotask(() {
-      if (mounted) setState(() {});
-    });
   }
 
   void _changed() {
@@ -50,10 +40,8 @@ class _OfflineBarState extends State<OfflineBar> {
       _wait = Timer(const Duration(seconds: 4), () {
         if (!mounted) return;
         setState(() => _shows = true);
-        DailyLimit.check(widget.service.checkLimit);
       });
     } else {
-      DailyLimit.isReached.value = false;
       if (!_shows) return;
       // Not during a screen update.
       scheduleMicrotask(() {
@@ -75,19 +63,12 @@ class _OfflineBarState extends State<OfflineBar> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
               child: Row(
                 children: [
-                  Icon(
-                      DailyLimit.isReached.value
-                          ? CupertinoIcons.clock
-                          : CupertinoIcons.wifi_slash,
-                      size: 18,
-                      color: colors.text),
+                  Icon(CupertinoIcons.wifi_slash, size: 18, color: colors.text),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                        DailyLimit.isReached.value
-                            ? DailyLimit.message
-                            : 'No connection. Your messages go out when it is '
-                                'back.',
+                        'No connection. Your messages go out when it is '
+                        'back.',
                         style: TextStyle(fontSize: 14.5, color: colors.text)),
                   ),
                 ],

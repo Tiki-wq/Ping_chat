@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
+import '../db/db.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 
@@ -93,7 +93,7 @@ class CallSession extends ChangeNotifier {
   bool _answerApplied = false;
   bool _viewsReady = false;
   bool _disposed = false;
-  final List<Future<DocumentReference<Map<String, dynamic>>>> _sent = [];
+  final List<Future<DocumentReference>> _sent = [];
 
   bool get isOver => phase == CallPhase.ended;
 
@@ -166,7 +166,7 @@ class CallSession extends ChangeNotifier {
         try {
           await calls
               .accept(_callId!, {'sdp': answer.sdp, 'type': answer.type});
-        } on FirebaseException catch (e) {
+        } on DbException catch (e) {
           if (e.code != 'permission-denied') rethrow;
           // Answered on another device, which must not lose the call.
           error = 'This call was already answered or is over.';
