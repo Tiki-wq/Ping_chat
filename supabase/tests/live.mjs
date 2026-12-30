@@ -48,5 +48,8 @@ ok('claims cannot be faked by a new account',(await pg.transaction(async t=>{awa
 await run('A',[['set','conversations/G',{...chat,members:['A','B','C'],names:{A:'ada',B:'bola',C:'chi'},isGroup:true,admin:'A'}]]);await sent();
 await run('A',[['update','conversations/G',{members:{$rem:['C']}}]]);s=await sent();const c=s.find(x=>x.topic==='user:C');ok('removed',c&&c.payload.c[0].x===1&&!c.payload.c[0].d,c);ok('others',s.find(x=>x.topic==='user:B').payload.c[0].d.members.length===2);
 await run('A',[['set','conversations/G/messages/z',{senderId:'A',text:'secret',sentAt:'NOW',reactions:{},unsent:false}]]);s=await sent();ok('no more news',!s.some(x=>x.topic==='user:C')&&s.length===2,s);
+await run('A',[['set','calls/k',{callerId:'A',callerName:'ada',calleeId:'B',conversationId:'A_B',video:false,status:'ringing',offer:{},createdAt:'NOW'}]]);await sent();
+await run('A',[['set','calls/k/candidates/1',{from:'A',x:1}]]);s=await sent();ok('note to the other',s.length===1&&s[0].topic==='user:B'&&s[0].payload.c[0].d.x===1,s);await run('B',[['set','calls/k/candidates/2',{from:'B'}]]);s=await sent();ok('and back',s.length===1&&s[0].topic==='user:A',s);await run('A',[['delete','calls/k/candidates/1']]);ok('cleared quietly',(await sent()).length===0);
+await run('A',[['set','conversations/G/signals/q',{to:'B',from:'A',data:{}}]]);s=await sent();ok('group note',s.length===1&&s[0].topic==='user:B',s);
 const t0=Date.now();for(let i=0;i<60;i++)await run('A',[msg('A','s'+i),['update','conversations/A_B',{lastText:'x',lastSenderId:'A',updatedAt:'NOW'}]]);console.log('ms per message',(Date.now()-t0)/60);
 console.log(n,'checks,',bad,'wrong');
