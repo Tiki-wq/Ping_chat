@@ -1,5 +1,6 @@
 // Copies everything from Firebase to Supabase. It only reads from Firebase.
 //
+//   node move/move.mjs ready      tries both keys, and changes nothing
 //   node move/move.mjs count      says how much there is, for almost no reads
 //   node move/move.mjs download   saves everything in move/data on this Mac
 //   node move/move.mjs upload     puts it in Supabase
@@ -15,7 +16,7 @@ import readline from 'node:readline';
 
 const here = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
 const say = (...x) => console.log(...x);
-const stop = (text) => { say('\n' + text); process.exit(1); };
+const stop = (text, code = 1) => { say('\n' + text); process.exit(code); };
 const google = process.env.TEST_GOOGLE;
 
 // What belongs to a call that is going on right now is not worth keeping.
@@ -115,7 +116,7 @@ async function askFirebase(what, body, tries = 0) {
     if (tries > 0) return { tooMuch: text };
     stop('Firebase says it is too much:\n  ' + (/"message": *"([^"]*)"/.exec(text)?.[1] ?? text.slice(0, 300)) +
       '\nNothing is lost. Run this again and it goes on where it stopped. If it says\n' +
-      '"Quota exceeded" again, that is the limit of today: wait until 9 am.');
+      '"Quota exceeded" again, that is the limit of today: wait until 9 am.', 75);
   }
   if (!answer.ok) stop(`Firebase refused (${answer.status}): ${(await answer.text()).slice(0, 300)}`);
   return answer.json();
@@ -185,14 +186,7 @@ async function downloadKind(kind, state) {
   say(`\r  ${kind.padEnd(16)} ${state[kind].n}   `);
 }
 
-async function download() {
-  openAccount();
-  if (process.argv.includes('--fresh')) fs.rmSync(here, { recursive: true, force: true });
-  fs.mkdirSync(here, { recursive: true, mode: 0o700 });
-  const { collectionIds: roots = [] } = await askFirebase('listCollectionIds', { pageSize: 100 });
-  const unknown = roots.filter((r) => !kinds.includes(r) && !left.includes(r));
-  if (unknown.length) say('Not part of Ping, so not copied: ' + unknown.join(', '));
-
+async function accounts() {
   const people = [];
   for (let next = ''; next !== undefined;) {
     const answer = await fetchAgain(
@@ -207,6 +201,18 @@ async function download() {
     }
     next = json.nextPageToken && json.users?.length ? json.nextPageToken : undefined;
   }
+  return people;
+}
+
+async function download() {
+  openAccount();
+  if (process.argv.includes('--fresh')) fs.rmSync(here, { recursive: true, force: true });
+  fs.mkdirSync(here, { recursive: true, mode: 0o700 });
+  const { collectionIds: roots = [] } = await askFirebase('listCollectionIds', { pageSize: 100 });
+  const unknown = roots.filter((r) => !kinds.includes(r) && !left.includes(r));
+  if (unknown.length) say('Not part of Ping, so not copied: ' + unknown.join(', '));
+
+  const people = await accounts();
   write('people.json', people);
   say('Copying from Firebase to this Mac:');
   say(`  ${'accounts'.padEnd(16)} ${people.length}`);
@@ -308,6 +314,21 @@ async function upload() {
   if (problems.length) say('These accounts need a look:\n  ' + problems.join('\n  '));
 }
 
+/** Before anybody is paused: do both keys work, and is every email free? */
+async function ready() {
+  openAccount();
+  const people = await accounts(), there = await peopleThere();
+  await call('move_count');
+  const ours = new Set(people.map((p) => p.uid));
+  const emails = new Set(people.map((p) => p.email.toLowerCase()));
+  const clash = [...there].filter(([uid, u]) => !ours.has(uid) && emails.has(u.email?.toLowerCase()));
+  if (clash.length) {
+    stop('These test accounts in Supabase use the email of a real account. Delete them first in\n' +
+      'Supabase, under Authentication, Users:\n  ' + clash.map(([, u]) => u.email).join('\n  '));
+  }
+  say(`Both keys work. ${people.length} accounts are ready to move.`);
+}
+
 async function check() {
   needsAll();
   const people = read('people.json', []), there = await peopleThere();
@@ -340,7 +361,7 @@ async function check() {
   say('Everything is exactly the same in Supabase. Nothing is missing.');
 }
 
-const work = { count, download, upload, check, finish: () => call('move_over') }[process.argv[2]];
+const work = { ready, count, download, upload, check, finish: () => call('move_over') }[process.argv[2]];
 if (!work) stop('Say what to do: count, download, upload, check or finish.');
 if (!['count', 'download'].includes(process.argv[2]) && (!/^https?:\/\//.test(url) || !secret)) {
   stop('The address and secret key of Supabase are missing.');
