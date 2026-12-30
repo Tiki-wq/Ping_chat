@@ -59,3 +59,4 @@ node_modules/
 /move/data/
 *service-account*.json
 *firebase-adminsdk*.json
+/move/paused

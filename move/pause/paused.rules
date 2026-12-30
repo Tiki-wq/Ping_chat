@@ -1,0 +1,11 @@
+rules_version = '2';
+
+// While Ping moves to Supabase. Nobody can change anything, and open pages
+// can't use up the free reads that the copy needs.
+service cloud.firestore {
+  match /databases/{db}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
