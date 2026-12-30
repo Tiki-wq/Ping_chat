@@ -101,7 +101,7 @@ export function pack(value) {
 const fields = (map) =>
   Object.fromEntries(Object.entries(map ?? {}).map(([k, v]) => [k, pack(v)]));
 
-async function askFirebase(what, body) {
+async function askFirebase(what, body, tries = 0) {
   const root = `projects/${account.project_id}/databases/(default)/documents`;
   const answer = await fetchAgain(
     `${google ?? 'https://firestore.googleapis.com'}/v1/${root}:${what}`, {
@@ -110,8 +110,12 @@ async function askFirebase(what, body) {
       body: JSON.stringify(body),
     });
   if (answer.status === 429) {
-    stop('Firebase has used up its free limit for today. Nothing is lost.\n' +
-      'Run this again after 9 am and it goes on where it stopped.');
+    const text = await answer.text();
+    // It may only be too much at once, so try smaller and slower first.
+    if (tries > 0) return { tooMuch: text };
+    stop('Firebase says it is too much:\n  ' + (/"message": *"([^"]*)"/.exec(text)?.[1] ?? text.slice(0, 300)) +
+      '\nNothing is lost. Run this again and it goes on where it stopped. If it says\n' +
+      '"Quota exceeded" again, that is the limit of today: wait until 9 am.');
   }
   if (!answer.ok) stop(`Firebase refused (${answer.status}): ${(await answer.text()).slice(0, 300)}`);
   return answer.json();
@@ -140,10 +144,11 @@ async function count() {
 }
 
 async function downloadKind(kind, state) {
-  const size = large.has(kind) ? 25 : 300;
+  let size = large.has(kind) ? 25 : 300, tries = 6;
   const root = `projects/${account.project_id}/databases/(default)/documents/`;
   while (!state[kind]?.isDone) {
     const at = state[kind] ?? { n: 0 };
+    const asked = size;
     const rows = await askFirebase('runQuery', {
       structuredQuery: {
         from: [{ collectionId: kind, allDescendants: true }],
@@ -153,7 +158,15 @@ async function downloadKind(kind, state) {
         } : {}),
         limit: size,
       },
-    });
+    }, tries);
+    if (rows.tooMuch) {
+      size = Math.max(1, Math.floor(size / 3));
+      process.stdout.write(`\r  ${kind.padEnd(16)} slower, ${size} at a time   `);
+      await pause(process.env.TEST_GOOGLE ? 50 : (7 - tries) * 5000);
+      tries--;
+      continue;
+    }
+    tries = 6;
     const docs = rows.filter((r) => r.document).map((r) => ({
       p: r.document.name.slice(root.length), d: fields(r.document.fields),
     }));
@@ -164,7 +177,7 @@ async function downloadKind(kind, state) {
       n: at.n + docs.length,
       last: docs.at(-1)?.p ?? at.last,
       bytes: fs.statSync(file(kind + '.jsonl')).size,
-      isDone: docs.length < size,
+      isDone: docs.length < asked,
     };
     write('state.json', state);
     process.stdout.write(`\r  ${kind.padEnd(16)} ${state[kind].n}   `);
