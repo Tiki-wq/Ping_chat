@@ -1,6 +1,6 @@
 # Ping
 
-A real-time messaging app built with Flutter and Firebase.
+A real-time messaging app built with Flutter and Supabase.
 
 One-to-one and group chats, photos, replies, reactions, typing dots, read receipts, unsend, search, and light and dark mode.
 
@@ -29,26 +29,12 @@ For iPhone, add these to `ios/Runner/Info.plist`, or the app closes when you pic
 
 ## 2. Turn on real messaging
 
-1. Create a project at https://console.firebase.google.com.
-2. In **Authentication**, turn on **Email/Password**.
-3. In **Firestore Database**, create a database in production mode.
-4. Connect the app (the first command needs Node.js):
+1. Create a project at https://supabase.com/dashboard.
+2. Run the files in `supabase/migrations` in order, in the SQL Editor.
+3. Under Authentication, in the Email settings, turn off **Confirm email**.
+4. Put the address and the publishable key of the project in `lib/supabase_config.dart`.
 
-   ```
-   npm install -g firebase-tools
-   firebase login
-   dart pub global activate flutterfire_cli
-   flutterfire configure
-   ```
-
-   This replaces `lib/firebase_options.dart` with your own settings.
-5. Publish the rules and indexes. Friends, call history, mute, archive, games, events, communities, birthdays and saved messages don't work without them:
-
-   ```
-   firebase deploy --only firestore:rules,firestore:indexes
-   ```
-6. In `lib/config.dart`, change `defaultValue: false` to `defaultValue: true`.
-7. Run the app on two devices, create two accounts, and search for the other username.
+The app only calls a few functions of the database, and they check who may see or change what. To test those rules, run `npm install && npm test` in `supabase/tests`.
 
 ## 3. Make calls reliable
 
@@ -69,7 +55,7 @@ The demo has no calls. To hear about calls while Ping is closed, turn on notific
 
 ## 4. Turn on notifications
 
-The web app shows messages and calls while Ping is closed. A small server on Cloudflare's free plan sends them, so Firebase can stay on its free plan. You need Node 22 or newer.
+The web app shows messages and calls while Ping is closed. A small server on Cloudflare's free plan sends them, so it stays free. You need Node 22 or newer.
 
 ```
 sh notifications/setup.sh
@@ -88,7 +74,9 @@ This puts the server online and saves its address in `lib/push_config.dart`. Run
 | --- | --- |
 | `lib/services/chat_service.dart` | The list of everything a backend must do |
 | `lib/services/demo_chat_service.dart` | Sample data for the demo |
-| `lib/services/firebase_chat_service.dart` | Real accounts and messages |
+| `lib/db` | The database: live updates, offline changes and signing in |
+| `supabase` | Tables, privacy rules and their tests |
+| `lib/services/online_chat_service.dart` | Real accounts and messages |
 | `lib/services/push.dart` | Turns notifications on, and opens the one you tapped |
 | `notifications/` | The Cloudflare server that sends notifications |
 | `lib/screens/` | Sign in, chat list, new chat, conversation |
@@ -110,9 +98,9 @@ firebase deploy --only hosting
 ## Before a public launch
 
 - **Notifications:** turn them on with the steps above, and try them on real phones.
-- **Encryption:** chats are private to their members, but not end-to-end encrypted. The Firebase project owner can read them.
+- **Encryption:** chats are private to their members, but not end-to-end encrypted. The owner of the Supabase project can read them.
 - **Accounts:** add password reset, account deletion, and blocking and reporting. App stores expect these.
-- **Photos:** they are stored inside Firestore and limited to 800 KB. Move them to Firebase Storage as you grow.
+- **Photos:** they are stored inside the database and limited to 800 KB. Move them to Supabase Storage as you grow.
 - **Chat PIN:** it keeps chats away from people who hold your phone. It does not encrypt them.
 - **Games:** the cards and words of a game are saved where everyone in the chat could read them with a changed app. Don't play for money.
 - **Scheduled messages:** they are kept on the device and go out while Ping is open. Sending them with Ping closed needs a server.

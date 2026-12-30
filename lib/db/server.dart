@@ -203,7 +203,7 @@ class Server {
         ..headers.addAll({
           'apikey': key,
           'content-type': 'application/json',
-          'authorization': 'Bearer ${token ?? key}',
+          if (token != null) 'authorization': 'Bearer $token',
         })
         ..body = jsonEncode(body);
       return await http.Response.fromStream(

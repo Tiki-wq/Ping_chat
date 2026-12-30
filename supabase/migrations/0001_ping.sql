@@ -1070,7 +1070,7 @@ end $$;
 
 revoke all on all functions in schema ping from public;
 revoke all on function public.db_commit(jsonb, jsonb, uuid), public.db_get(text[], jsonb),
-  public.db_query(jsonb, jsonb), public.db_count(jsonb), public.db_may_join(text) from public;
+  public.db_query(jsonb, jsonb), public.db_count(jsonb), public.db_may_join(text) from public, anon, authenticated;
 grant execute on function public.db_get(text[], jsonb) to anon, authenticated;
 grant execute on function public.db_commit(jsonb, jsonb, uuid), public.db_query(jsonb, jsonb),
   public.db_count(jsonb), public.db_may_join(text) to authenticated;

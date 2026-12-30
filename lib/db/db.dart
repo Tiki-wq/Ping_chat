@@ -508,7 +508,7 @@ class _Watch {
     };
     final rows = await q._fetch(before);
     final there = {for (final r in rows) r['p'] as String};
-    final isFull = q._limit != null && rows.length >= q._limit!;
+    final isFull = q._limit != null && rows.length >= q._limit;
     // What was here, but isn't any more.
     for (final e in before.entries) {
       if (there.contains(e.key) || !identical(db._known[e.key], e.value)) {

@@ -5,7 +5,7 @@
   "compatibility_date": "2026-09-01",
   "workers_dev": true,
   // The project and public key of Supabase go here.
-  "vars": { "SUPABASE_URL": "", "SUPABASE_KEY": "", "PROJECT": "ping-e0ae9", "SITE": "https://ping-e0ae9.web.app" },
+  "vars": { "SUPABASE_URL": "https://qwhheepefsqezlwxsmbe.supabase.co", "SUPABASE_KEY": "sb_publishable_HvC7iEqFhWx-Lx6yR8GQpA_NgAOkWzY", "PROJECT": "ping-e0ae9", "SITE": "https://ping-e0ae9.web.app" },
   "durable_objects": {
     "bindings": [{ "name": "BOX", "class_name": "Box" }]
   },
