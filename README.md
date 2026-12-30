@@ -42,7 +42,7 @@ For iPhone, add these to `ios/Runner/Info.plist`, or the app closes when you pic
    ```
 
    This replaces `lib/firebase_options.dart` with your own settings.
-5. Publish the rules and indexes. Friends, call history, mute, archive, games, events, communities, birthdays and saved messages don't work without them:
+5. Publish the rules and indexes. Friends, call history, mute, archive, games, events, communities, birthdays, saved messages, public profiles and finding people by name don't work without them:
 
    ```
    firebase deploy --only firestore:rules,firestore:indexes

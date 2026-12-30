@@ -16,9 +16,12 @@ import '../widgets/photo_picker.dart';
 enum _NameState { unknown, checking, free, taken }
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key, required this.service});
+  const AuthScreen({super.key, required this.service, this.isNew = false});
 
   final ChatService service;
+
+  /// Starts with making an account instead of signing in.
+  final bool isNew;
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -30,7 +33,7 @@ class _AuthScreenState extends State<AuthScreen> {
   final _username = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
-  bool _creating = false;
+  late bool _creating = widget.isNew;
   bool _busy = false;
   String? _error;
   Uint8List? _photo;

@@ -1,0 +1,23 @@
+# Ping's server, and Caddy in front of it, which takes care of the https
+# certificate. Start or update both with: docker compose up -d --build
+services:
+  ping:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    env_file: .env
+    environment:
+      PORT: 8080
+    restart: unless-stopped
+    init: true
+    logging: &small
+      options: { max-size: 10m, max-file: "3" }
+  caddy:
+    image: caddy:2
+    command: caddy reverse-proxy --from ${DOMAIN:?Put DOMAIN in server/.env} --to ping:8080
+    ports: ["80:80", "443:443"]
+    volumes: [caddy:/data]
+    restart: unless-stopped
+    logging: *small
+volumes:
+  caddy:

@@ -180,7 +180,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: CupertinoSearchTextField(
               autofocus: true,
-              placeholder: 'Search by username',
+              placeholder: 'Search by name or username',
               onChanged: _queryChanged,
               backgroundColor: colors.field,
               style: TextStyle(color: colors.text, fontSize: 17),
@@ -243,7 +243,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
                     alignment: const Alignment(0, -0.7),
                     child: _searching
                         ? const CupertinoActivityIndicator()
-                        : Text('Nobody found with that username.',
+                        : Text('Nobody found with that name.',
                             style: TextStyle(
                                 fontSize: 16, color: colors.secondary)),
                   )

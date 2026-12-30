@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "ping-web",
+      "runtimeExecutable": "/private/tmp/claude-501/s/569080320805/scratchpad/sdk/flutter/bin/flutter",
+      "runtimeArgs": ["run", "-d", "web-server", "--web-hostname", "localhost", "--web-port", "8099"],
+      "port": 8099
+    },
+    {
+      "name": "ping-demo",
+      "runtimeExecutable": "/private/tmp/claude-501/s/569080320805/scratchpad/sdk/flutter/bin/flutter",
+      "runtimeArgs": ["run", "-d", "web-server", "--web-hostname", "localhost", "--web-port", "8100", "--dart-define=FIREBASE=false"],
+      "port": 8100
+    }
+  ]
+}

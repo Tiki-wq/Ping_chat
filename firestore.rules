@@ -172,7 +172,11 @@ service cloud.firestore {
       allow update: if signedIn() && uid() == userId
         && request.resource.data.diff(resource.data).affectedKeys()
            .hasOnly(['name', 'bio', 'photo', 'hidesSeen', 'hidesFriends', 'banner',
-                     'note', 'noteAt', 'birthday'])
+                     'note', 'noteAt', 'birthday', 'isPublic', 'searchName'])
+        && request.resource.data.get('isPublic', false) is bool
+        // The name in small letters, for the search.
+        && request.resource.data.get('searchName', '') is string
+        && request.resource.data.get('searchName', '').size() <= 80
         // Month and day only.
         && request.resource.data.get('birthday', '').matches('^(|[01][0-9]-[0-3][0-9])$')
         && request.resource.data.get('note', '') is string
@@ -191,6 +195,31 @@ service cloud.firestore {
         && (!('photo' in request.resource.data)
             || (request.resource.data.photo is bytes
                 && request.resource.data.photo.size() <= 200000));
+
+      // The pictures on a profile. The ids allow six at most. Without an
+      // account you only see those of public profiles.
+      match /pictures/{pictureId} {
+        function canSeePictures() {
+          return signedIn()
+            ? (uid() == userId
+               || (!hasBlocked(userId, uid())
+                   && (areFriends(userId, uid()) || isPublic())))
+            : isPublic();
+        }
+        function isPublic() {
+          return exists(/databases/$(db)/documents/profiles/$(userId));
+        }
+
+        allow get: if canSeePictures();
+        allow list: if request.query.limit <= 6 && canSeePictures();
+        allow create, update: if signedIn() && uid() == userId
+          && pictureId.matches('^[0-5]$')
+          && request.resource.data.keys().hasOnly(['bytes', 'at'])
+          && request.resource.data.bytes is bytes
+          && request.resource.data.bytes.size() <= 200000
+          && request.resource.data.at == request.time;
+        allow delete: if signedIn() && uid() == userId;
+      }
 
       match /stories/{storyId} {
         // Your story is shown to you, and to people you have written to in
@@ -225,6 +254,25 @@ service cloud.firestore {
                == get(/databases/$(db)/documents/users/$(uid())).data.name;
         }
       }
+    }
+
+    // A copy of each public profile, which anyone can open by its link. It is
+    // only here while the profile is public, and always matches the account.
+    match /profiles/{userId} {
+      function account() {
+        return getAfter(/databases/$(db)/documents/users/$(userId)).data;
+      }
+
+      allow get: if true;
+      allow create, update: if signedIn() && uid() == userId
+        && request.resource.data.keys().hasOnly(['name', 'username', 'bio', 'banner', 'photo'])
+        && account().isPublic == true
+        && request.resource.data.name == account().name
+        && request.resource.data.username == account().username
+        && request.resource.data.bio == account().get('bio', '')
+        && request.resource.data.banner == account().get('banner', 0)
+        && request.resource.data.get('photo', null) == account().get('photo', null);
+      allow delete: if signedIn() && uid() == userId;
     }
 
     // Somebody who wants to be friends and is waiting for an answer.
