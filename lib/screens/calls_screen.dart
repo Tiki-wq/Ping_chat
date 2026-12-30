@@ -1,4 +1,4 @@
-import 'package:firebase_core/firebase_core.dart' show FirebaseException;
+import '../db/db.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
@@ -29,7 +29,7 @@ class _CallsScreenState extends State<CallsScreen> {
   bool _onlyMissed = false;
 
   bool _notPublished(Object? e) =>
-      e is FirebaseException &&
+      e is DbException &&
       const {'permission-denied', 'failed-precondition'}.contains(e.code);
 
   Future<void> _callBack(AppUser user, {required bool video}) async {

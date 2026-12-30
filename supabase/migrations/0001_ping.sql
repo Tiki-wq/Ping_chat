@@ -797,19 +797,35 @@ end $$;
 -- writes: [{"op": "set" | "merge" | "update" | "delete", "p": path, "d": data}]
 -- expect: {path: version}. If something changed since you read it, nothing is
 --         saved and you get "aborted", so you can try again.
-create function public.db_commit(writes jsonb, expect jsonb default '{}') returns jsonb
+-- once:   a number the app makes up for each change. If the answer got lost and
+--         the app sends it again, it isn't saved twice.
+create unlogged table ping.done (
+  once uuid primary key,
+  who text not null,
+  answer jsonb not null,
+  at timestamptz not null default now()
+);
+
+create function public.db_commit(writes jsonb, expect jsonb default '{}', once uuid default null) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
   w jsonb; f text; path_ text; p text[]; k text;
   t jsonb := jsonb_build_object('$t', (extract(epoch from clock_timestamp()) * 1000000)::bigint);
   before jsonb := '{}'; versions jsonb := '{}';
-  d jsonb; v bigint; op text; touched text[];
+  d jsonb; v bigint; op text; touched text[]; answer_ jsonb;
 begin
   if ping.me() is null then
     raise exception 'unauthenticated' using errcode = '42501';
   end if;
   if jsonb_typeof(writes) <> 'array' or jsonb_array_length(writes) > 500 then
     raise exception 'invalid-argument' using errcode = '22023';
+  end if;
+
+  if once is not null then
+    perform pg_advisory_xact_lock(hashtextextended(once::text, 1));
+    select x.answer into answer_ from ping.done x
+      where x.once = db_commit.once and x.who = ping.me();
+    if found then return answer_; end if;
   end if;
 
   -- Always in the same order, so two people can't wait for each other.
@@ -824,7 +840,7 @@ begin
     select x.data, x.version into d, v from public.docs x
       where x.kind = k and x.path = path_ for update;
     if expect ? path_ and (expect ->> path_)::bigint <> coalesce(v, 0) then
-      raise exception 'aborted' using errcode = '40001';
+      raise exception 'aborted' using errcode = 'PT409';
     end if;
     before := before || jsonb_build_object(path_, d);
   end loop;
@@ -839,7 +855,7 @@ begin
     select x.data into d from public.docs x where x.kind = k and x.path = path_;
     if w ->> 'op' = 'update' then
       if d is null then
-        raise exception 'not-found' using errcode = 'P0002';
+        raise exception 'not-found' using errcode = 'PT404';
       end if;
       for f in select jsonb_object_keys(w -> 'd') loop
         d := ping.put(d, string_to_array(f, '.'), w -> 'd' -> f, t);
@@ -880,7 +896,14 @@ begin
   end loop;
   perform ping.tell(before, versions);
   perform set_config('ping.before', '', true);
-  return jsonb_build_object('t', t -> '$t', 'v', versions);
+  answer_ := jsonb_build_object('t', t -> '$t', 'v', versions);
+  if once is not null then
+    insert into ping.done (once, who, answer) values (db_commit.once, ping.me(), answer_);
+    if random() < 0.01 then
+      delete from ping.done x where x.at < now() - interval '1 day';
+    end if;
+  end if;
+  return answer_;
 end $$;
 
 -- ---------------------------------------------------------------------------
@@ -1046,10 +1069,10 @@ begin
 end $$;
 
 revoke all on all functions in schema ping from public;
-revoke all on function public.db_commit(jsonb, jsonb), public.db_get(text[], jsonb),
+revoke all on function public.db_commit(jsonb, jsonb, uuid), public.db_get(text[], jsonb),
   public.db_query(jsonb, jsonb), public.db_count(jsonb), public.db_may_join(text) from public;
 grant execute on function public.db_get(text[], jsonb) to anon, authenticated;
-grant execute on function public.db_commit(jsonb, jsonb), public.db_query(jsonb, jsonb),
+grant execute on function public.db_commit(jsonb, jsonb, uuid), public.db_query(jsonb, jsonb),
   public.db_count(jsonb), public.db_may_join(text) to authenticated;
 
 create policy "Listen to your own changes" on realtime.messages

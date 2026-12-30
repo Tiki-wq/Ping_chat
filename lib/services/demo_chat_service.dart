@@ -77,7 +77,10 @@ class DemoChatService implements ChatService {
   final ValueNotifier<bool> offline = ValueNotifier(false);
 
   @override
-  Future<void> checkLimit() async {}
+  final ValueNotifier<bool> needsPassword = ValueNotifier(false);
+
+  @override
+  Future<void> changePassword(String password) async {}
 
   final List<SavedMessage> _saved = [];
 

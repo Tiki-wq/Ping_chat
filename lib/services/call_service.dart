@@ -1,4 +1,4 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import '../db/db.dart';
 
 import '../models.dart';
 import 'live_streams.dart';
@@ -46,12 +46,12 @@ class CallService {
 
   /// Kept up to date, because a call is refused if the name is an old one.
   AppUser me;
-  late final _calls = FirebaseFirestore.instance.collection('calls');
+  late final _calls = Db.instance.collection('calls');
 
   /// True while a call screen is open, so a second call can't interrupt.
   bool busy = false;
 
-  Call? _callFrom(DocumentSnapshot<Map<String, dynamic>> doc) {
+  Call? _callFrom(DocumentSnapshot doc) {
     final d = doc.data();
     if (d == null) return null;
     Map<String, dynamic>? map(Object? value) =>
@@ -106,7 +106,7 @@ class CallService {
   }) async {
     final ref = _calls.doc();
     // A plain write would wait for a connection and ring much later.
-    await FirebaseFirestore.instance.runTransaction((t) async => t.set(ref, {
+    await Db.instance.runTransaction((t) async => t.set(ref, {
           'callerId': me.id,
           'callerName': me.name,
           'calleeId': calleeId,
@@ -131,7 +131,7 @@ class CallService {
         'answer': FieldValue.delete(),
       });
 
-  Future<DocumentReference<Map<String, dynamic>>> addCandidate(
+  Future<DocumentReference> addCandidate(
           String callId, Map<String, dynamic> candidate) =>
       _calls
           .doc(callId)
@@ -145,6 +145,6 @@ class CallService {
       .snapshots()
       .expand((s) => s.docChanges)
       .where((c) => c.type == DocumentChangeType.added)
-      .map((c) => c.doc.data()!)
+      .map((c) => c.doc.data())
       .where((d) => d['from'] != me.id);
 }

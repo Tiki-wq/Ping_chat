@@ -6,6 +6,7 @@ import '../models.dart';
 import '../nicknames.dart';
 import '../people.dart';
 import '../services/chat_service.dart';
+import '../supabase_config.dart';
 import '../theme.dart';
 import '../time_format.dart';
 import '../widgets/avatar.dart';
@@ -20,7 +21,7 @@ import 'chat_screen.dart';
 import 'people_screen.dart';
 
 /// Where Ping lives on the web. A link with ?add=username opens a profile.
-const _home = 'https://ping-chat.masea.com.ng/';
+const _home = pingAddress;
 
 String profileLink(String username) => '$_home?add=$username';
 

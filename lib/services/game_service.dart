@@ -1,9 +1,8 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
+import '../db/db.dart';
 
-import '../daily_limit.dart';
 import '../games/charades.dart';
 import '../games/debate.dart';
 import '../games/ludo.dart';
@@ -40,13 +39,13 @@ class FirebaseGameService implements GameService {
   final LiveStreams _live;
   final _random = Random();
 
-  DocumentReference<Map<String, dynamic>> _chat(String id) =>
-      FirebaseFirestore.instance.collection('conversations').doc(id);
+  DocumentReference _chat(String id) =>
+      Db.instance.collection('conversations').doc(id);
 
-  CollectionReference<Map<String, dynamic>> _games(String chatId) =>
+  CollectionReference _games(String chatId) =>
       _chat(chatId).collection('games');
 
-  CollectionReference<Map<String, dynamic>> _questions(String chatId) =>
+  CollectionReference _questions(String chatId) =>
       _chat(chatId).collection('questions');
 
   static Match? _from(String id, Map<String, dynamic>? d) {
@@ -129,9 +128,9 @@ class FirebaseGameService implements GameService {
     // Web wraps errors thrown inside a transaction, so this keeps ours.
     NotAllowed? refused;
     try {
-      await FirebaseFirestore.instance.runTransaction((t) async {
+      await Db.instance.runTransaction((t) async {
         refused = null;
-        final doc = await DailyLimit.noting(() => t.get(ref));
+        final doc = await t.get(ref);
         final match = _from(doc.id, doc.data());
         if (match == null) {
           throw refused = const NotAllowed('This game is gone.');
@@ -147,13 +146,11 @@ class FirebaseGameService implements GameService {
       }, timeout: const Duration(seconds: 15));
     } catch (_) {
       if (refused != null) throw refused!;
-      throw NotAllowed(DailyLimit.isReached.value
-          ? DailyLimit.message
-          : 'That did not go through. Check your connection.');
+      throw const NotAllowed('That did not go through. Check your connection.');
     }
   }
 
-  static List<OwnQuestion> _read(QuerySnapshot<Map<String, dynamic>> s) => [
+  static List<OwnQuestion> _read(QuerySnapshot s) => [
         for (final doc in s.docs)
           if (PlayKind.byName(doc.data()['kind']) case final kind?)
             OwnQuestion(

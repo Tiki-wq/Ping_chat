@@ -1,4 +1,4 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import '../db/db.dart';
 
 import '../models.dart';
 
@@ -56,8 +56,7 @@ class GroupCallService {
 
   final AppUser me;
 
-  String newId() =>
-      FirebaseFirestore.instance.collection('conversations').doc().id;
+  String newId() => Db.instance.collection('conversations').doc().id;
 
   GroupCallRoom room(String conversationId, String callId) =>
       _FirestoreRoom(me.id, callId, conversationId);
@@ -65,13 +64,11 @@ class GroupCallService {
 
 class _FirestoreRoom implements GroupCallRoom {
   _FirestoreRoom(this.myId, this.callId, String conversationId)
-      : _chat = FirebaseFirestore.instance
-            .collection('conversations')
-            .doc(conversationId);
+      : _chat = Db.instance.collection('conversations').doc(conversationId);
 
   final String myId;
   final String callId;
-  final DocumentReference<Map<String, dynamic>> _chat;
+  final DocumentReference _chat;
 
   late final _callers = _chat.collection('callers');
   late final _signals = _chat.collection('signals');
@@ -114,7 +111,7 @@ class _FirestoreRoom implements GroupCallRoom {
   /// Changes the chat only while it still shows this call. It may be over, or
   /// somebody may have started a newer one.
   Future<void> _ifCurrent(Map<String, Object> change) =>
-      FirebaseFirestore.instance.runTransaction((t) async {
+      Db.instance.runTransaction((t) async {
         final call = (await t.get(_chat)).data()?['groupCall'];
         if (call is Map && call['id'] == callId) t.update(_chat, change);
       });
@@ -137,7 +134,7 @@ class _FirestoreRoom implements GroupCallRoom {
     await for (final snapshot in waiting) {
       for (final change in snapshot.docChanges) {
         if (change.type != DocumentChangeType.added) continue;
-        final d = change.doc.data()!;
+        final d = change.doc.data();
         // Read once, then removed: these include IP addresses.
         change.doc.reference.delete().ignore();
         if (d['toJoin'] != myJoinId) continue;
