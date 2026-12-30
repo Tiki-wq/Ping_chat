@@ -242,6 +242,7 @@ async function peopleThere() {
 async function* pieces() {
   let piece = [], size = 0;
   for (const kind of kinds) {
+    if (!fs.existsSync(file(kind + '.jsonl'))) continue;
     const lines = readline.createInterface({ input: fs.createReadStream(file(kind + '.jsonl')) });
     for await (const line of lines) {
       if (!line) continue;
@@ -259,6 +260,7 @@ async function* pieces() {
 
 function needsAll() {
   const state = read('state.json', {});
+  if (process.argv.includes('--partly')) return;
   if (!kinds.every((k) => state[k]?.isDone)) stop('Run "download" first, until it says Done.');
 }
 
@@ -287,7 +289,9 @@ async function upload() {
     await call('move_in', { docs: piece, again: true });
     process.stdout.write(`\r  records ${n += piece.length}   `);
   }
-  say('\nEverything is in Supabase.');
+  say(process.argv.includes('--partly')
+    ? '\nWhat was copied so far is in Supabase, so you can test signing in.'
+    : '\nEverything is in Supabase.');
   if (problems.length) say('These accounts need a look:\n  ' + problems.join('\n  '));
 }
 
