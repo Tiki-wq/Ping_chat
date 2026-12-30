@@ -1,5 +1,6 @@
 // Copies everything from Firebase to Supabase. It only reads from Firebase.
 //
+//   node move/move.mjs count      says how much there is, for almost no reads
 //   node move/move.mjs download   saves everything in move/data on this Mac
 //   node move/move.mjs upload     puts it in Supabase
 //   node move/move.mjs check      compares every single one
@@ -114,6 +115,28 @@ async function askFirebase(what, body) {
   }
   if (!answer.ok) stop(`Firebase refused (${answer.status}): ${(await answer.text()).slice(0, 300)}`);
   return answer.json();
+}
+
+async function count() {
+  openAccount();
+  let all = 0;
+  const lines = [];
+  for (const kind of kinds) {
+    const [row] = await askFirebase('runAggregationQuery', {
+      structuredAggregationQuery: {
+        structuredQuery: { from: [{ collectionId: kind, allDescendants: true }] },
+        aggregations: [{ alias: 'n', count: {} }],
+      },
+    });
+    const n = Number(row.result.aggregateFields.n.integerValue);
+    all += n;
+    if (n) lines.push(`  ${kind.padEnd(16)} ${n}`);
+  }
+  say('In Firebase now:\n' + lines.join('\n'));
+  say(`\nThat is ${all} records. Copying them uses ${all} of the 50000 free reads of today.`);
+  if (all > 25000) {
+    say('That is a lot. Do it late in the evening or before 9 am, so Ping keeps working for people.');
+  }
 }
 
 async function downloadKind(kind, state) {
@@ -300,9 +323,9 @@ async function check() {
   say('Everything is exactly the same in Supabase. Nothing is missing.');
 }
 
-const work = { download, upload, check, finish: () => call('move_over') }[process.argv[2]];
-if (!work) stop('Say what to do: download, upload, check or finish.');
-if (process.argv[2] !== 'download' && (!/^https?:\/\//.test(url) || !secret)) {
+const work = { count, download, upload, check, finish: () => call('move_over') }[process.argv[2]];
+if (!work) stop('Say what to do: count, download, upload, check or finish.');
+if (!['count', 'download'].includes(process.argv[2]) && (!/^https?:\/\//.test(url) || !secret)) {
   stop('The address and secret key of Supabase are missing.');
 }
 try {
