@@ -2,6 +2,7 @@
 # Moves everybody from Firebase to Supabase.
 #
 #   sh move/switch.sh THE-KEY-FILE-OF-FIREBASE.json
+#   sh move/switch.sh pause       only closes Ping, to go on later
 #   sh move/switch.sh back        opens the old Ping again
 set -e
 cd "$(dirname "$0")/.."
@@ -21,6 +22,18 @@ if [ "$1" = back ]; then
 fi
 
 if [ -f move/switched ]; then echo "This is already done."; exit 1; fi
+if [ "$1" = pause ]; then
+  echo "1 of 2: saving the old Ping"
+  # Never again once the pause page may be online, or it would replace the backup.
+  [ -f move/paused ] || firebase hosting:clone $SITE:live $SITE:before-move --project $SITE
+  touch move/paused
+  echo "2 of 2: closing Ping"
+  firebase deploy --only hosting,firestore:rules --config move/pause/firebase.json --project $SITE
+  echo
+  echo "Ping is closed. People see the upgrade page, and nothing was deleted."
+  echo "To open it again: sh move/switch.sh back"
+  exit 0
+fi
 if [ ! -f "$1" ]; then echo "Write the key file of Firebase after the command."; exit 1; fi
 export FIREBASE_FILE="$1"
 export SUPABASE_URL="https://qwhheepefsqezlwxsmbe.supabase.co"
