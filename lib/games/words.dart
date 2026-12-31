@@ -341,6 +341,119 @@ abstract final class Words {
     });
   }
 
+  static const hints = 5;
+
+  static int hintsLeft(Match m, String userId) =>
+      hints - (((m.state['hints'] as Map?)?[userId] as num?)?.toInt() ?? 0);
+
+  /// Counts a hint. It is still your turn.
+  static Match useHint(Match m, String userId) {
+    m.needTurn(userId);
+    if (hintsLeft(m, userId) <= 0) {
+      throw const NotAllowed('You have used all your hints.');
+    }
+    return m.copyWith(state: {
+      ...m.state,
+      'hints': {
+        ...?m.state['hints'] as Map<String, dynamic>?,
+        userId: hints - hintsLeft(m, userId) + 1,
+      },
+    });
+  }
+
+  /// The best word that fits, or null. Looks through all words that your
+  /// letters and one on the board can make, for as long as [limit].
+  static Map<int, String>? find(Match m, String userId, WordBook book,
+      {Duration limit = const Duration(milliseconds: 900), Random? random}) {
+    final mine = rack(m, userId);
+    final all = board(m);
+    final time = Stopwatch()..start();
+    final squares = [
+      for (var i = 0; i < all.length; i++)
+        if (all[i] != '.') i,
+    ];
+    final isFirst = squares.isEmpty;
+    final have = List.filled(26, 0);
+    var blanks = 0;
+    for (final unit in mine.codeUnits) {
+      unit == 63 ? blanks++ : have[unit - 65]++;
+    }
+    final spare = blanks + (isFirst ? 0 : 1);
+    Map<int, String>? best;
+    var most = 0;
+    final text = book.text;
+    // From somewhere else each time, in case the time runs out.
+    final from = text.lastIndexOf(
+            '\n', (random ?? Random()).nextInt(max(1, text.length))) +
+        1;
+    var at = from;
+    var seen = 0;
+    final need = List.filled(26, 0);
+    while (seen < text.length) {
+      if (time.elapsed > limit && best != null) break;
+      var end = text.indexOf('\n', at);
+      if (end < 0) end = text.length;
+      final length = end - at;
+      var missing = length > mine.length + 1 ? 99 : 0;
+      if (missing == 0) {
+        need.fillRange(0, 26, 0);
+        for (var i = at; i < end && missing <= spare; i++) {
+          final letter = text.codeUnitAt(i) - 97;
+          if (++need[letter] > have[letter]) missing++;
+        }
+      }
+      if (missing <= spare) {
+        final word = text.substring(at, end).toUpperCase();
+        for (final step in const [1, size]) {
+          for (final anchor in isFirst ? const [middle] : squares) {
+            final on = isFirst ? '' : all[anchor].toUpperCase();
+            for (var offset = 0; offset < length; offset++) {
+              if (!isFirst && word[offset] != on) continue;
+              final placed = _lay(all, mine, word, anchor - offset * step, step,
+                  (step == 1 ? anchor % size : anchor ~/ size) - offset);
+              if (placed == null) continue;
+              try {
+                final move = check(m, placed, book.has);
+                if (move.points > most) {
+                  most = move.points;
+                  best = placed;
+                }
+              } on NotAllowed {
+                continue;
+              }
+            }
+          }
+        }
+      }
+      seen += length + 1;
+      at = end + 1 >= text.length ? 0 : end + 1;
+    }
+    return best;
+  }
+
+  /// The letters of yours that a word needs there, or null if it can't be.
+  static Map<int, String>? _lay(
+      String all, String mine, String word, int start, int step, int along) {
+    if (along < 0 || along + word.length > size) return null;
+    var rest = mine;
+    final placed = <int, String>{};
+    for (var i = 0; i < word.length; i++) {
+      final square = start + i * step;
+      if (all[square] != '.') {
+        if (all[square].toUpperCase() != word[i]) return null;
+      } else if (rest.contains(word[i])) {
+        rest = rest.replaceFirst(word[i], '');
+        placed[square] = word[i];
+      } else if (rest.contains('?')) {
+        rest = rest.replaceFirst('?', '');
+        placed[square] = word[i].toLowerCase();
+      } else {
+        return null;
+      }
+    }
+    return placed.isEmpty ? null : placed;
+  }
+
   /// What a sample person does: the best of some short words.
   static Match bot(Match m, String userId, Random random, WordBook book,
       {int tries = 9000}) {
