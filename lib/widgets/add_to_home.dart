@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/install.dart';
 import '../services/install_way.dart';
 import '../services/push.dart';
+import '../services/updates.dart';
 import '../theme.dart';
 import 'info_strip.dart';
 
@@ -158,6 +159,7 @@ class _SetupStripState extends State<SetupStrip> {
   bool _homeClosed = true;
   bool _pushClosed = true;
   bool _busy = false;
+  bool _updateClosed = false;
 
   @override
   void initState() {
@@ -202,27 +204,33 @@ class _SetupStripState extends State<SetupStrip> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([Install.instance, Push.instance]),
+      listenable:
+          Listenable.merge([Install.instance, Push.instance, Updates.instance]),
       builder: (context, _) {
+        if (Updates.instance.isReady && !_updateClosed) {
+          return _strip('A new Ping is ready', 'Update', Updates.instance.apply,
+              () => setState(() => _updateClosed = true));
+        }
         final push = Push.instance.state;
         if (!_pushClosed && push == PushState.off) {
           return _strip('Get notified about messages and calls', 'Turn on',
-              _busy ? null : _turnOn, _pushKey);
+              _busy ? null : _turnOn, () => _close(_pushKey));
         }
         if (!_pushClosed && push == PushState.needsHome) {
           return _strip('To get notifications, add Ping to your Home Screen',
-              'Add', () => addToHomeScreen(context), _pushKey);
+              'Add', () => addToHomeScreen(context), () => _close(_pushKey));
         }
         if (!_homeClosed && Install.instance.way != InstallWay.none) {
           return _strip('Add Ping to your Home Screen', 'Add',
-              () => addToHomeScreen(context), _homeKey);
+              () => addToHomeScreen(context), () => _close(_homeKey));
         }
         return const SizedBox.shrink();
       },
     );
   }
 
-  Widget _strip(String text, String button, VoidCallback? onTap, String key) =>
+  Widget _strip(String text, String button, VoidCallback? onTap,
+          VoidCallback onClose) =>
       InfoStrip(
         leading: ClipRRect(
           borderRadius: BorderRadius.circular(8),
@@ -231,6 +239,6 @@ class _SetupStripState extends State<SetupStrip> {
         text: text,
         button: button,
         onTap: onTap,
-        onClose: () => _close(key),
+        onClose: onClose,
       );
 }

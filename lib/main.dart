@@ -21,6 +21,7 @@ import 'referral.dart';
 import 'services/demo_chat_service.dart';
 import 'services/online_chat_service.dart';
 import 'services/screen_watch.dart';
+import 'services/updates.dart';
 import 'sounds.dart';
 import 'supabase_config.dart';
 import 'theme.dart';
@@ -120,6 +121,10 @@ class _PingAppState extends State<PingApp> with WidgetsBindingObserver {
 
   StreamSubscription<AppUser?>? _signedOut;
 
+  final _navigator = GlobalKey<NavigatorState>();
+  Timer? _updates;
+  DateTime? _leftAt;
+
   @override
   void initState() {
     super.initState();
@@ -131,10 +136,43 @@ class _PingAppState extends State<PingApp> with WidgetsBindingObserver {
       Drafts.instance.clear();
       ChatLocks.instance.lock();
     }, onError: (Object _) {});
+    _updates = Timer.periodic(
+        const Duration(minutes: 30), (_) => Updates.instance.check().ignore());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _leftAt ??= DateTime.now();
+      return;
+    }
+    final left = _leftAt;
+    _leftAt = null;
+    if (left != null) _update(DateTime.now().difference(left)).ignore();
+  }
+
+  /// Opens the newest Ping when you come back to it. Only if there is nothing
+  /// to interrupt: otherwise the Chats page offers it.
+  Future<void> _update(Duration away) async {
+    final back = DateTime.now();
+    await Updates.instance.check();
+    if (!mounted ||
+        !Updates.instance.isReady ||
+        away < const Duration(minutes: 1) ||
+        DateTime.now().difference(back) > const Duration(seconds: 3) ||
+        widget.service.me == null ||
+        widget.service.needsPassword.value ||
+        OngoingCall.instance.isActive ||
+        !Drafts.instance.isEmpty ||
+        (_navigator.currentState?.canPop() ?? true)) {
+      return;
+    }
+    Updates.instance.apply();
   }
 
   @override
   void dispose() {
+    _updates?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _signedOut?.cancel();
     super.dispose();
@@ -148,6 +186,7 @@ class _PingAppState extends State<PingApp> with WidgetsBindingObserver {
     return ListenableBuilder(
       listenable: Appearance.instance,
       builder: (context, _) => MaterialApp(
+        navigatorKey: _navigator,
         themeMode: Appearance.instance.look.mode,
         title: 'Ping',
         debugShowCheckedModeBanner: false,
