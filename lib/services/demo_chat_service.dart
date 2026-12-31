@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show ValueNotifier;
 
 import '../admin.dart';
+import '../announcement.dart';
 import '../feedback.dart';
 import '../hidden_chats.dart';
 import '../models.dart';
@@ -829,6 +830,21 @@ class DemoChatService implements ChatService {
               at: DateTime.now().subtract(const Duration(hours: 2))),
         ],
       );
+
+  Announcement? _announcement;
+
+  @override
+  Future<Announcement?> announcement() async => _announcement;
+
+  @override
+  Future<void> sendAnnouncement(String words) async =>
+      _announcement = Announcement(
+          id: DateTime.now().millisecondsSinceEpoch,
+          words: words,
+          at: DateTime.now());
+
+  @override
+  Future<void> endAnnouncement() async => _announcement = null;
 
   @override
   Future<List<AdminPerson>> adminEveryone(String search, int skip) async => [

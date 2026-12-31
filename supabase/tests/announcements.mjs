@@ -1,0 +1,25 @@
+// Only the admin speaks to everybody, and everybody hears it.
+import { pg, as } from './pg.mjs';
+let n = 0, bad = 0;
+const ok = (what, good) => { n++; if (!good) { bad++; console.log('WRONG', what); } };
+await pg.query("insert into public.docs(kind,path,parent,id,data) values('admins','admins/boss','admins','boss','{}')");
+const say = (who, words) => as(who, 'select public.admin_announce($1)', [words]).then(() => true, () => false);
+const hear = async (who) => (await as(who, 'select public.announcement() v'))[0].v;
+ok('nothing yet', await hear('a') === null);
+ok('not for others', !(await say('a', 'hi')) && !(await say('', 'hi')));
+ok('not empty or long', !(await say('boss', '  ')) && !(await say('boss', 'x'.repeat(301))));
+ok('the admin', await say('boss', ' Word tiles is here! '));
+const first = await hear('a');
+ok('everybody hears', first.words === 'Word tiles is here!' && first.at > 1e15 && !('by_whom' in first));
+ok('not without account', await hear('').then(() => false, () => true));
+await say('boss', 'Second');
+ok('the newest', (await hear('b')).words === 'Second' && (await hear('b')).id > first.id);
+ok('others cannot end it', await as('a', 'select public.admin_end_announcement()').then(() => false, () => true));
+await as('boss', 'select public.admin_end_announcement()');
+ok('taken down, and the old one stays away', await hear('a') === null);
+await say('boss', 'Third');
+await pg.query("update ping.announcements set at = now() - interval '8 days' where words = 'Third'");
+ok('gone after a week', await hear('a') === null);
+ok('table closed', await as('a', 'select * from ping.announcements').then(() => false, () => true));
+console.log(`${n} checks, ${bad} wrong`);
+process.exit(bad ? 1 : 0);

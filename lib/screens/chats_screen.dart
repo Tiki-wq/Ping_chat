@@ -15,7 +15,9 @@ import '../nicknames.dart';
 import '../ongoing_call.dart';
 import '../people.dart';
 import '../services/call_service.dart';
+import '../announcement.dart';
 import '../services/chat_service.dart';
+import '../widgets/announcement_card.dart';
 import '../services/push.dart';
 import '../seen_stories.dart';
 import '../sounds.dart';
@@ -104,9 +106,12 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     widget.service.hidden.addListener(_hiddenChanged);
     Nicknames.instance.addListener(_hiddenChanged);
     widget.service.friends.addListener(_friendsChanged);
+    _loadNews();
     _setOnline(true);
     _online = Timer.periodic(const Duration(minutes: 2), (_) {
-      if (_isVisible) _setOnline(true);
+      if (!_isVisible) return;
+      _setOnline(true);
+      _loadNews();
     });
     _callsSub =
         widget.service.calls?.incoming().listen(_ring, onError: (Object _) {});
@@ -203,6 +208,9 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
           s.ownerId != _me.id &&
           _locks.isHidden(c.id));
 
+  void _loadNews() =>
+      Announcements.instance.load(widget.service.announcement).ignore();
+
   void _setOnline(bool value) =>
       widget.service.setOnline(value).catchError((Object _) {});
 
@@ -219,6 +227,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     } else if (DateTime.now().difference(_leftAt) >
         const Duration(seconds: 30)) {
       _locks.lock();
+      _loadNews();
       // The connection may have died in the meantime. After a longer time,
       // stories and profiles may have changed too.
       final long =
@@ -576,6 +585,15 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                   style: TextStyle(
                       color: colors.text, fontSize: 17, fontFamily: appFont),
                 ),
+              ),
+            if (_filter.isEmpty)
+              ListenableBuilder(
+                listenable: Announcements.instance,
+                builder: (context, _) => switch (Announcements.instance.open) {
+                  final news? => AnnouncementCard(news.words,
+                      onClose: Announcements.instance.close),
+                  null => const SizedBox.shrink(),
+                },
               ),
             if (_filter.isEmpty) const SetupStrip(),
             if (_filter.isEmpty)

@@ -7,6 +7,7 @@ import '../db/values.dart' show unpack;
 import 'package:flutter/foundation.dart' show ValueNotifier, setEquals;
 
 import '../admin.dart';
+import '../announcement.dart';
 import '../feedback.dart';
 import '../hidden_chats.dart';
 import '../games/match.dart';
@@ -708,6 +709,24 @@ class OnlineChatService implements ChatService {
         .catchError((Object _) => null);
     return AdminView.from(await ask('admin_view'), await who);
   }
+
+  @override
+  Future<Announcement?> announcement() async {
+    final found = await _server.call('announcement', const {});
+    if (found is! Map) return null;
+    return Announcement(
+        id: (found['id'] as num).toInt(),
+        words: found['words'] as String,
+        at: DateTime.fromMicrosecondsSinceEpoch((found['at'] as num).toInt()));
+  }
+
+  @override
+  Future<void> sendAnnouncement(String words) =>
+      _server.call('admin_announce', {'words': words});
+
+  @override
+  Future<void> endAnnouncement() =>
+      _server.call('admin_end_announcement', const {});
 
   @override
   Future<List<AdminPerson>> adminEveryone(String search, int skip) async =>

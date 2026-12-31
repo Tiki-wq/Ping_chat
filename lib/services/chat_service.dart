@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show ValueListenable;
 
 import '../admin.dart';
+import '../announcement.dart';
 import '../feedback.dart';
 import '../hidden_chats.dart';
 import '../models.dart';
@@ -80,6 +81,13 @@ abstract class ChatService {
 
   // For the admin page. The server refuses everybody else.
   Future<AdminView> adminView();
+
+  /// What the admin wants everybody to know now, or null.
+  Future<Announcement?> announcement();
+
+  /// Only for the admin.
+  Future<void> sendAnnouncement(String words);
+  Future<void> endAnnouncement();
 
   /// A hundred people at most, after the first [skip].
   Future<List<AdminPerson>> adminEveryone(String search, int skip);

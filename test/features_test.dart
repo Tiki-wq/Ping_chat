@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ping_chat/chat_locks.dart';
 import 'package:ping_chat/data_saver.dart';
+import 'package:ping_chat/announcement.dart';
 import 'package:ping_chat/games_open.dart';
 import 'package:ping_chat/main.dart';
 import 'package:ping_chat/mentions.dart';
@@ -267,6 +268,22 @@ void main() {
     expect(find.textContaining('You got'), findsOneWidget);
     await tester.pump(const Duration(seconds: 15));
     await tester.pumpAndSettle();
+    await close(tester);
+  });
+
+  testWidgets('a message from the admin stays until you close it',
+      (tester) async {
+    await open(tester);
+    final service = DemoChatService();
+    await service.sendAnnouncement('Word tiles is here');
+    await Announcements.instance.load(service.announcement);
+    await tester.pumpAndSettle();
+    expect(find.text('Word tiles is here'), findsOneWidget);
+    await tap(tester, find.byTooltip('Close').first);
+    expect(find.text('Word tiles is here'), findsNothing);
+    await Announcements.instance.load(service.announcement);
+    await tester.pumpAndSettle();
+    expect(find.text('Word tiles is here'), findsNothing);
     await close(tester);
   });
 

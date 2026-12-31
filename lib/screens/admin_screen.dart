@@ -21,6 +21,7 @@ import '../widgets/person_tile.dart';
 import '../widgets/pull_to_refresh.dart';
 import '../widgets/settings_list.dart';
 import '../widgets/verified.dart';
+import 'announce_screen.dart';
 import 'feedback_screen.dart';
 import 'profile_screen.dart';
 
@@ -169,6 +170,13 @@ class _AdminScreenState extends State<AdminScreen> with WidgetsBindingObserver {
                   ],
                   SettingsGroup(
                       rows: [
+                        SettingsRow(
+                          icon: CupertinoIcons.speaker_2_fill,
+                          color: const Color(0xFF7A4DF3),
+                          label: 'Write to everybody',
+                          onTap: () => _push(AnnounceScreen(
+                              service: widget.service, people: view.people)),
+                        ),
                         SettingsRow(
                           icon: CupertinoIcons.flag_fill,
                           color: const Color(0xFFD4303A),
