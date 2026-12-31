@@ -10,6 +10,7 @@ import '../widgets/card_list.dart';
 import '../widgets/motion.dart';
 import '../widgets/person_tile.dart';
 import '../widgets/pull_to_refresh.dart';
+import 'invite_screen.dart';
 import 'people_screen.dart';
 import 'communities_screen.dart';
 import 'profile_screen.dart';
@@ -166,13 +167,12 @@ class _FriendsScreenState extends State<FriendsScreen> {
                         onTap: () => openPeople(context, _service, _service.me!,
                             PeopleList.friends)),
                   ),
-                  IconButton(
-                    tooltip: 'Copy my invite link',
-                    onPressed: () =>
-                        copyProfileLink(context, _service.me?.username ?? ''),
-                    icon:
-                        Icon(CupertinoIcons.link, color: colors.tint, size: 25),
-                  ),
+                  const SizedBox(width: 6),
+                  RoundButton(
+                      icon: CupertinoIcons.person_add,
+                      label: 'Invite friends',
+                      isMain: true,
+                      onTap: () => openInvite(context, _service)),
                 ],
               ),
             ),
@@ -363,7 +363,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
           )
         else if (quick.isEmpty)
           _note(colors,
-              'Nobody new right now. Send people your invite link instead.'),
+              'Nobody new right now. Invite somebody with the button at the top.'),
         if (quick.isNotEmpty)
           CardGroup(children: [
             for (final s in quick)

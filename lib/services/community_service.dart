@@ -82,6 +82,9 @@ abstract class CommunityService {
   Future<void> leave(Community community);
   Future<int> size(String id);
 
+  /// The ids of the people who joined, the newest first.
+  Future<List<String>> members(String id);
+
   /// Newest first.
   Stream<List<CommunityPost>> posts(String id);
   Future<void> post(Community community, String text);
@@ -174,6 +177,18 @@ class FirebaseCommunityService implements CommunityService {
   @override
   Future<int> size(String id) async =>
       (await _all.doc(id).collection('members').count().get()).count ?? 0;
+
+  @override
+  Future<List<String>> members(String id) async => [
+        for (final d in (await _all
+                .doc(id)
+                .collection('members')
+                .orderBy('at', descending: true)
+                .limit(500)
+                .get())
+            .docs)
+          d.id,
+      ];
 
   CollectionReference _posts(String id) => _all.doc(id).collection('posts');
 
@@ -296,9 +311,14 @@ class DemoCommunityService implements CommunityService {
   }
 
   @override
-  Future<int> size(String id) async =>
-      (_posts[id]?.map((p) => p.by).toSet().length ?? 0) +
-      (_joined.contains(id) ? 1 : 0);
+  Future<int> size(String id) async => (await members(id)).length;
+
+  @override
+  Future<List<String>> members(String id) async => [
+        if (_joined.contains(id)) 'me',
+        ...{for (final p in _posts[id] ?? const <CommunityPost>[]) p.by}
+            .where((by) => by != 'me'),
+      ];
 
   @override
   Stream<List<CommunityPost>> posts(String id) =>

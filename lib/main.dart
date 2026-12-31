@@ -17,6 +17,7 @@ import 'screens/home_screen.dart';
 import 'screens/new_password_screen.dart';
 import 'screens/splash_screen.dart';
 import 'services/chat_service.dart';
+import 'referral.dart';
 import 'services/demo_chat_service.dart';
 import 'services/online_chat_service.dart';
 import 'services/screen_watch.dart';
@@ -51,6 +52,7 @@ class PingStart extends StatefulWidget {
       Wallpapers.instance.load(),
       Alerts.instance.load(),
       DataSaver.instance.load(),
+      Referral.instance.load(_openedWith),
     ]);
     // In case Ping was closed while a view once photo was open.
     ScreenWatch.instance.protect(false).ignore();
