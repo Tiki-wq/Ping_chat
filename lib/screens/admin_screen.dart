@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../admin.dart';
@@ -49,39 +50,68 @@ class AdminScreen extends StatefulWidget {
   State<AdminScreen> createState() => _AdminScreenState();
 }
 
-class _AdminScreenState extends State<AdminScreen> {
-  AdminView? _view;
+class _AdminScreenState extends State<AdminScreen> with WidgetsBindingObserver {
+  static const _every = Duration(seconds: 10);
+
+  /// The pages that open from here follow it too.
+  final _live = ValueNotifier<AdminView?>(null);
+  Timer? _timer;
   bool _failed = false;
+  bool _busy = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+    _timer = Timer.periodic(_every, (_) {
+      // Nobody is looking while Ping is in the background.
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state == null || state == AppLifecycleState.resumed) _load();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    _live.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
+    if (_busy) return;
+    _busy = true;
     try {
-      final view = await widget.service.adminView();
+      final view =
+          await widget.service.adminView().timeout(const Duration(seconds: 15));
       if (!mounted) return;
-      setState(() {
-        _view = view;
-        _failed = false;
-      });
+      _live.value = view;
+      if (_failed) setState(() => _failed = false);
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted && !_failed) setState(() => _failed = true);
+    } finally {
+      _busy = false;
     }
   }
 
   Future<void> _push(Widget screen) async {
     await Navigator.of(context)
         .push(CupertinoPageRoute<void>(builder: (_) => screen));
-    await _load();
+    if (mounted) await _load();
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder(
+      valueListenable: _live, builder: (context, view, _) => _page(view));
+
+  Widget _page(AdminView? view) {
     final colors = AppColors.of(context);
-    final view = _view;
     return Scaffold(
       appBar: _bar(context, 'Admin'),
       body: view == null
@@ -123,33 +153,39 @@ class _AdminScreenState extends State<AdminScreen> {
                       ],
                     ),
                   ),
-                  SettingsGroup(rows: [
-                    SettingsRow(
-                      icon: CupertinoIcons.flag_fill,
-                      color: const Color(0xFFD4303A),
-                      label: 'Reports',
-                      value:
-                          view.openReports == 0 ? null : '${view.openReports}',
-                      onTap: () => _push(_ReportsScreen(
-                          service: widget.service, reports: view.reports)),
-                    ),
-                    SettingsRow(
-                      icon: CupertinoIcons.text_bubble_fill,
-                      color: const Color(0xFF1B8549),
-                      label: 'Feedback',
-                      value: view.feedback == 0 ? null : '${view.feedback}',
-                      onTap: () =>
-                          _push(FeedbackScreen(service: widget.service)),
-                    ),
-                    SettingsRow(
-                      icon: CupertinoIcons.checkmark_seal_fill,
-                      color: const Color(0xFF2F6BFF),
-                      label: 'Verified people',
-                      value: '${view.verified.length}',
-                      onTap: () => _push(_BadgesScreen(
-                          service: widget.service, verified: view.verified)),
-                    ),
-                  ], note: 'Only you can see this page.'),
+                  SettingsGroup(
+                      rows: [
+                        SettingsRow(
+                          icon: CupertinoIcons.flag_fill,
+                          color: const Color(0xFFD4303A),
+                          label: 'Reports',
+                          value: view.openReports == 0
+                              ? null
+                              : '${view.openReports}',
+                          onTap: () => _push(_ReportsScreen(
+                              service: widget.service, live: _live)),
+                        ),
+                        SettingsRow(
+                          icon: CupertinoIcons.text_bubble_fill,
+                          color: const Color(0xFF1B8549),
+                          label: 'Feedback',
+                          value: view.feedback == 0 ? null : '${view.feedback}',
+                          onTap: () =>
+                              _push(FeedbackScreen(service: widget.service)),
+                        ),
+                        SettingsRow(
+                          icon: CupertinoIcons.checkmark_seal_fill,
+                          color: const Color(0xFF2F6BFF),
+                          label: 'Verified people',
+                          value: '${view.verified.length}',
+                          onTap: () => _push(_BadgesScreen(
+                              service: widget.service, live: _live)),
+                        ),
+                      ],
+                      note: _failed
+                          ? 'No connection. These numbers may be old.'
+                          : 'Only you can see this page. It keeps itself up to '
+                              'date.'),
                 ],
               ),
             ),
@@ -182,17 +218,25 @@ class _AdminScreenState extends State<AdminScreen> {
 
 /// Gives the blue badge, and takes it away.
 class _BadgesScreen extends StatefulWidget {
-  const _BadgesScreen({required this.service, required this.verified});
+  const _BadgesScreen({required this.service, required this.live});
 
   final ChatService service;
-  final List<String> verified;
+  final ValueListenable<AdminView?> live;
 
   @override
   State<_BadgesScreen> createState() => _BadgesScreenState();
 }
 
 class _BadgesScreenState extends State<_BadgesScreen> {
-  late final Set<String> _verified = {...widget.verified};
+  /// What you changed here, which counts before the next update comes in.
+  final _changed = <String, bool>{};
+
+  Set<String> get _verified {
+    final all = {...?widget.live.value?.verified};
+    _changed.forEach((id, has) => has ? all.add(id) : all.remove(id));
+    return all;
+  }
+
   List<AppUser>? _found;
   String _query = '';
   Timer? _wait;
@@ -245,7 +289,7 @@ class _BadgesScreenState extends State<_BadgesScreen> {
     setState(() => _busy = user.id);
     try {
       await widget.service.setVerified(user.id, give);
-      give ? _verified.add(user.id) : _verified.remove(user.id);
+      _changed[user.id] = give;
       await People.instance.refresh(user.id);
     } catch (_) {
       messenger.showSnackBar(const SnackBar(
@@ -267,7 +311,7 @@ class _BadgesScreenState extends State<_BadgesScreen> {
     return Scaffold(
       appBar: _bar(context, 'Verified people'),
       body: ListenableBuilder(
-        listenable: People.instance,
+        listenable: Listenable.merge([People.instance, widget.live]),
         builder: (context, _) {
           final people = _query.isEmpty
               ? [
@@ -333,45 +377,47 @@ class _BadgesScreenState extends State<_BadgesScreen> {
 
 /// What people reported.
 class _ReportsScreen extends StatefulWidget {
-  const _ReportsScreen({required this.service, required this.reports});
+  const _ReportsScreen({required this.service, required this.live});
 
   final ChatService service;
-  final List<Report> reports;
+  final ValueListenable<AdminView?> live;
 
   @override
   State<_ReportsScreen> createState() => _ReportsScreenState();
 }
 
 class _ReportsScreenState extends State<_ReportsScreen> {
-  late final Set<String> _finished = {
-    for (final r in widget.reports)
-      if (r.isDone) r.id,
-  };
+  /// What you marked here, which counts before the next update comes in.
+  final _marked = <String, bool>{};
   bool _done = false;
+
+  bool _isDone(Report report) => _marked[report.id] ?? report.isDone;
 
   Future<void> _mark(Report report) async {
     final messenger = ScaffoldMessenger.of(context);
-    final done = !_finished.contains(report.id);
-    void set(bool value) => setState(
-        () => value ? _finished.add(report.id) : _finished.remove(report.id));
-    set(done);
+    final done = !_isDone(report);
+    setState(() => _marked[report.id] = done);
     try {
       await widget.service.setReportDone(report.id, done);
     } catch (_) {
-      if (mounted) set(!done);
+      if (mounted) setState(() => _marked[report.id] = !done);
       messenger.showSnackBar(const SnackBar(
           content: Text('That did not go through. Please try again.')));
     }
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder(
+      valueListenable: widget.live,
+      builder: (context, view, _) => _page(view?.reports ?? const []));
+
+  Widget _page(List<Report> reports) {
     final colors = AppColors.of(context);
     final shown = [
-      for (final r in widget.reports)
-        if (_finished.contains(r.id) == _done) r,
+      for (final r in reports)
+        if (_isDone(r) == _done) r,
     ];
-    final open = widget.reports.length - _finished.length;
+    final open = reports.where((r) => !_isDone(r)).length;
     return Scaffold(
       appBar: _bar(context, 'Reports'),
       body: Column(
@@ -481,10 +527,7 @@ class _ReportsScreenState extends State<_ReportsScreen> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    PillButton(
-                        _finished.contains(report.id)
-                            ? 'Move back'
-                            : 'Mark as done',
+                    PillButton(_isDone(report) ? 'Move back' : 'Mark as done',
                         onTap: () => _mark(report)),
                     if (about != null)
                       PillButton('View profile',
