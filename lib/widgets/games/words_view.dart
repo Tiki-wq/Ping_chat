@@ -274,7 +274,9 @@ class _WordsViewState extends State<WordsView> {
             TextButton(
                 onPressed: _open,
                 child: const Text('The word list did not load. Try again')),
-          if (swapping == null)
+          if (swapping != null)
+            const SizedBox(height: 14)
+          else
             Wrap(
               alignment: WrapAlignment.center,
               spacing: 4,
