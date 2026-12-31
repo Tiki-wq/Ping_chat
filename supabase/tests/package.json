@@ -1,1 +1,1 @@
-{"private":true,"type":"module","scripts":{"test":"node privacy.mjs && node referrals.mjs && node live.mjs"},"dependencies":{"@electric-sql/pglite":"*"}}
+{"private":true,"type":"module","scripts":{"test":"node privacy.mjs && node referrals.mjs && node verified.mjs && node live.mjs"},"dependencies":{"@electric-sql/pglite":"*"}}

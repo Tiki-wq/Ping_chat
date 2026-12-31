@@ -36,6 +36,7 @@ import 'chat_screen.dart';
 import 'group_call_screen.dart';
 import 'profile_screen.dart';
 import 'story_screens.dart';
+import '../widgets/verified.dart';
 
 /// Which chats the list shows.
 enum _Show {
@@ -861,13 +862,18 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                   Row(
                     children: [
                       Expanded(
-                        child: EmojiText(title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700,
-                                color: colors.text)),
+                        child: VerifiedName(
+                            userId: c.isGroup
+                                ? null
+                                : c.othersThan(_me.id).firstOrNull,
+                            size: 17,
+                            child: EmojiText(title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                    color: colors.text))),
                       ),
                       const SizedBox(width: 8),
                       if (c.streakNow > 0)

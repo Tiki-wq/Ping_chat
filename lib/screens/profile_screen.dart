@@ -19,6 +19,7 @@ import '../widgets/note_bubble.dart';
 import '../widgets/safety.dart';
 import 'chat_screen.dart';
 import 'people_screen.dart';
+import '../widgets/verified.dart';
 
 /// Where Ping lives on the web. A link with ?add=username opens a profile.
 const _home = pingAddress;
@@ -364,12 +365,15 @@ class ProfileTop extends StatelessWidget {
         const SizedBox(height: 10),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: EmojiText(given ?? user.name,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                  fontSize: 26,
-                  fontWeight: FontWeight.w800,
-                  color: colors.text)),
+          child: VerifiedName(
+              userId: user.id,
+              size: 24,
+              child: EmojiText(given ?? user.name,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      color: colors.text))),
         ),
         if (user.username.isNotEmpty)
           Text(

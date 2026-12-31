@@ -8,6 +8,7 @@ import '../services/chat_service.dart';
 import '../theme.dart';
 import '../widgets/emoji_text.dart';
 import '../widgets/avatar.dart';
+import '../widgets/verified.dart';
 
 /// Pick one person for a chat, or several for a group.
 class NewChatScreen extends StatefulWidget {
@@ -275,11 +276,14 @@ class _NewChatScreenState extends State<NewChatScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  EmojiText(user.name,
-                      style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w500,
-                          color: colors.text)),
+                  VerifiedName(
+                      userId: user.id,
+                      size: 16,
+                      child: EmojiText(user.name,
+                          style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w500,
+                              color: colors.text))),
                   Text('@${user.username}',
                       style: TextStyle(color: colors.secondary)),
                 ],

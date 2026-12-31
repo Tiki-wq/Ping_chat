@@ -19,6 +19,7 @@ import '../widgets/safety.dart';
 import 'new_chat_screen.dart';
 import 'profile_screen.dart';
 import 'search_screen.dart';
+import '../widgets/verified.dart';
 
 const vanishChoices = <(String, Duration?)>[
   ('Off', null),
@@ -323,10 +324,16 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
             ),
           ),
         SizedBox(height: chat.isGroup ? 0 : 12),
-        EmojiText(title,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-                fontSize: 24, fontWeight: FontWeight.w700, color: colors.text)),
+        VerifiedName(
+            userId: other,
+            size: 22,
+            isCentered: true,
+            child: EmojiText(title,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
+                    color: colors.text))),
         if (other != null) _about(colors, other),
         if (chat.isGroup)
           Center(
@@ -540,10 +547,13 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
           Avatar(name: chat.nameOf(id), size: 38, userId: id),
           const SizedBox(width: 12),
           Expanded(
-            child: EmojiText(isMe ? 'You' : chat.nameOf(id),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 17, color: colors.text)),
+            child: VerifiedName(
+                userId: id,
+                size: 16,
+                child: EmojiText(isMe ? 'You' : chat.nameOf(id),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 17, color: colors.text))),
           ),
           if (id == chat.adminId)
             Padding(
