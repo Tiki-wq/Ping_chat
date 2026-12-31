@@ -7,10 +7,11 @@ A real-time messaging app built with Flutter and Supabase.
 - **Chats:** one-to-one and groups, photos, voice and video notes, replies, reactions, polls, events, view once, disappearing and scheduled messages, unsend, search
 - **Calls:** voice and video, one-to-one and in groups
 - **Stories, communities, friends and invitations**
+- **Public profiles** with pictures, at an address such as `ping-chat.masea.com.ng/@amina`. Off until somebody turns it on.
 - **Games in a chat:** Whot, Ludo, Naija trivia, Guess the song, Pidgin charades and Word tiles
 - **Your own stickers**, chat themes, hidden and locked chats, light and dark mode
 - **Admin page:** who is online, who joined, reports, feedback and verified badges. It never shows what people write to each other.
-- **Private by design:** the database checks every read and write, with more than 400 automatic checks of those rules
+- **Private by design:** the database checks every read and write, with more than 430 automatic checks of those rules
 
 ## 1. Run the demo
 

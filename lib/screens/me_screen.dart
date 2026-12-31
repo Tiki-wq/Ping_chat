@@ -19,6 +19,7 @@ import '../widgets/menu.dart';
 import '../widgets/person_tile.dart';
 import '../widgets/photo_picker.dart';
 import '../widgets/pin_pad.dart';
+import '../widgets/profile_pictures.dart';
 import '../widgets/settings_list.dart';
 import 'appearance_screen.dart';
 import 'edit_profile_screen.dart';
@@ -28,6 +29,7 @@ import 'invite_screen.dart';
 import 'people_screen.dart';
 import 'privacy_screen.dart';
 import 'profile_screen.dart';
+import 'public_profile_screen.dart';
 
 /// Your own profile, with all the settings below it.
 class MeScreen extends StatefulWidget {
@@ -118,6 +120,25 @@ class _MeScreenState extends State<MeScreen> {
     ChatLocks.instance.lock();
   }
 
+  bool _changingPublic = false;
+
+  Future<void> _setPublic(bool value) async {
+    if (_changingPublic) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _changingPublic = true);
+    try {
+      await widget.service.setPublic(value);
+    } catch (e) {
+      messenger
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(
+            content: Text(e is ChatException
+                ? e.message
+                : 'That did not go through. Please try again.')));
+    }
+    if (mounted) setState(() => _changingPublic = false);
+  }
+
   Future<void> _signOut() async {
     final sure = await confirm(context,
         title: 'Sign out?',
@@ -180,6 +201,37 @@ class _MeScreenState extends State<MeScreen> {
                 ],
               );
             },
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
+            child: ProfilePictures(
+                service: widget.service, userId: _me.id, canEdit: true),
+          ),
+          SettingsGroup(
+            title: 'Public profile',
+            note: _me.isPublic
+                ? 'Anyone with your link can see your name, photo, bio and '
+                    'pictures, even without Ping. Your birthday, note and '
+                    'friends are not on that page.'
+                : 'Off: only people signed in to Ping see your profile, and '
+                    'only friends see your pictures.',
+            rows: [
+              SettingsRow(
+                icon: CupertinoIcons.globe,
+                color: const Color(0xFF2F6BFF),
+                label: 'Public profile',
+                isOn: _me.isPublic,
+                onChanged: _setPublic,
+              ),
+              if (_me.isPublic)
+                SettingsRow(
+                  icon: CupertinoIcons.eye_fill,
+                  color: const Color(0xFF7A4DF3),
+                  label: 'See my public page',
+                  onTap: () => _push(PublicProfileScreen(
+                      service: widget.service, username: _me.username)),
+                ),
+            ],
           ),
           ListenableBuilder(
             listenable: Listenable.merge([Push.instance, Install.instance]),

@@ -1,5 +1,15 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// Whose profile a link opens, or null: /@amina is a profile, and an
+/// invitation ends in ?add=amina.
+String? usernameInLink(Uri link) {
+  final last = link.pathSegments.where((s) => s.isNotEmpty).lastOrNull;
+  final name = last != null && last.startsWith('@')
+      ? last.substring(1)
+      : link.queryParameters['add'];
+  return name == null || name.isEmpty ? null : name.toLowerCase();
+}
+
 /// Whose invite link brought somebody here. Kept on this device, because many
 /// people look around first and make an account later.
 class Referral {
@@ -13,7 +23,7 @@ class Referral {
   String? by;
 
   Future<void> load(Uri? link) async {
-    final name = link?.queryParameters['add']?.toLowerCase();
+    final name = link == null ? null : usernameInLink(link);
     try {
       final saved = await SharedPreferences.getInstance();
       if (name != null && _name.hasMatch(name)) {

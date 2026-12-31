@@ -18,6 +18,7 @@ import 'screens/new_password_screen.dart';
 import 'screens/splash_screen.dart';
 import 'services/chat_service.dart';
 import 'referral.dart';
+import 'screens/public_profile_screen.dart';
 import 'services/demo_chat_service.dart';
 import 'services/online_chat_service.dart';
 import 'services/screen_watch.dart';
@@ -105,9 +106,13 @@ class _PingStartState extends State<PingStart> {
 }
 
 class PingApp extends StatefulWidget {
-  const PingApp({super.key, required this.service});
+  PingApp({super.key, required this.service, Uri? link})
+      : link = link ?? (kIsWeb ? Uri.base : null);
 
   final ChatService service;
+
+  /// The address Ping was opened with.
+  final Uri? link;
 
   @override
   State<PingApp> createState() => _PingAppState();
@@ -116,8 +121,17 @@ class PingApp extends StatefulWidget {
 class _PingAppState extends State<PingApp> with WidgetsBindingObserver {
   late final Stream<AppUser?> _auth = widget.service.authChanges;
 
-  /// From an invite link, such as ?add=amina.
-  final String? _addUsername = kIsWeb ? Uri.base.queryParameters['add'] : null;
+  /// From the link of a profile or an invitation.
+  late final String? _linkUsername =
+      widget.link == null ? null : usernameInLink(widget.link!);
+
+  /// Without an account you see the profile first. An invitation goes straight
+  /// to making an account.
+  late final bool _showsProfile =
+      _linkUsername != null && !widget.link!.queryParameters.containsKey('add');
+
+  /// After the profile: whether to make an account (true) or sign in (false).
+  bool? _isNew;
 
   StreamSubscription<AppUser?>? _signedOut;
 
@@ -201,7 +215,12 @@ class _PingAppState extends State<PingApp> with WidgetsBindingObserver {
             return AnimatedSwitcher(
               duration: const Duration(milliseconds: 350),
               child: user == null
-                  ? AuthScreen(service: widget.service)
+                  ? _isNew == null && _showsProfile
+                      ? PublicProfileScreen(
+                          service: widget.service,
+                          username: _linkUsername!,
+                          onEnter: (isNew) => setState(() => _isNew = isNew))
+                      : AuthScreen(service: widget.service, isNew: _isNew)
                   : ValueListenableBuilder(
                       key: ValueKey(user.id),
                       valueListenable: widget.service.needsPassword,
@@ -209,7 +228,7 @@ class _PingAppState extends State<PingApp> with WidgetsBindingObserver {
                           ? NewPasswordScreen(service: widget.service)
                           : HomeScreen(
                               service: widget.service,
-                              addUsername: _addUsername),
+                              addUsername: _linkUsername),
                     ),
             );
           },

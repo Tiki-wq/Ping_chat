@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
@@ -34,6 +35,7 @@ class DemoChatService implements ChatService {
         username: 'amina',
         isVerified: true,
         bio: 'Party planner. Always early.',
+        isPublic: true,
         note: 'Who has a speaker? 🔊',
         noteAt: DateTime.now()),
     const AppUser(id: 'tunde', name: 'Tunde Adeyemi', username: 'tunde'),
@@ -282,8 +284,86 @@ class DemoChatService implements ChatService {
   }
 
   @override
+  Future<void> setPublic(bool isPublic) async {
+    _me = _me!.copyWith(isPublic: isPublic);
+    People.instance.put(_me!);
+    _notify();
+  }
+
+  @override
+  Future<AppUser?> publicProfile(String username) async {
+    final user = username.toLowerCase() == _me?.username
+        ? _me
+        : await findByUsername(username);
+    return user != null && user.isPublic
+        ? user.copyWith(note: '', birthday: '')
+        : null;
+  }
+
+  late final Map<String, List<ProfilePicture>> _pictures = {
+    'amina': [
+      for (final (i, color) in const [
+        (0xFF, 0x8A, 0x3D),
+        (0x2F, 0x6B, 0xFF),
+        (0x1B, 0x85, 0x49),
+        (0xD6, 0x29, 0x6B),
+      ].indexed)
+        ProfilePicture(
+            id: '$i',
+            bytes: _samplePicture(color),
+            at: DateTime.now().subtract(Duration(days: i))),
+    ],
+  };
+
+  /// A small picture that gets darker towards the bottom, as a BMP file.
+  static Uint8List _samplePicture((int, int, int) color) {
+    const side = 48;
+    final data = ByteData(54 + side * side * 3)
+      ..setUint16(0, 0x424D)
+      ..setUint32(2, 54 + side * side * 3, Endian.little)
+      ..setUint32(10, 54, Endian.little)
+      ..setUint32(14, 40, Endian.little)
+      ..setInt32(18, side, Endian.little)
+      ..setInt32(22, side, Endian.little)
+      ..setUint16(26, 1, Endian.little)
+      ..setUint16(28, 24, Endian.little);
+    for (var y = 0; y < side; y++) {
+      for (var x = 0; x < side; x++) {
+        final light = 0.45 + 0.4 * y / side + 0.15 * sin(x / 6);
+        final at = 54 + (y * side + x) * 3;
+        data
+          ..setUint8(at, (color.$3 * light).round())
+          ..setUint8(at + 1, (color.$2 * light).round())
+          ..setUint8(at + 2, (color.$1 * light).round());
+      }
+    }
+    return data.buffer.asUint8List();
+  }
+
+  @override
+  Future<List<ProfilePicture>> pictures(String userId) async =>
+      [...?_pictures[userId]];
+
+  @override
+  Future<void> addPicture(Uint8List bytes) async {
+    final mine = await pictures('me');
+    final id = ProfilePicture.freeId(mine);
+    if (id == null) {
+      throw const ChatException('Your profile is full. Remove one first.');
+    }
+    _pictures['me'] = [
+      ProfilePicture(id: id, bytes: bytes, at: DateTime.now()),
+      ...mine,
+    ];
+  }
+
+  @override
+  Future<void> removePicture(String pictureId) async =>
+      _pictures['me']?.removeWhere((p) => p.id == pictureId);
+
+  @override
   Future<List<AppUser>> searchUsers(String query) async {
-    final q = query.toLowerCase();
+    final q = query.toLowerCase().replaceFirst('@', '');
     return _people
         .where(
             (u) => u.username.startsWith(q) || u.name.toLowerCase().contains(q))
