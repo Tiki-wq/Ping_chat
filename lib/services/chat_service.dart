@@ -118,6 +118,9 @@ abstract class ChatService {
   /// groups and chats, then others on Ping.
   Future<List<Suggestion>> quickAdd(List<Conversation> mine);
 
+  /// People who made their account with your link, the newest first.
+  Future<List<String>> referrals();
+
   /// Your latest calls, newest first.
   Stream<List<PastCall>> pastCalls();
 

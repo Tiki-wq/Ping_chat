@@ -5,6 +5,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../password_strength.dart';
+import '../referral.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
 import '../widgets/avatar.dart';
@@ -30,7 +31,10 @@ class _AuthScreenState extends State<AuthScreen> {
   final _username = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
-  bool _creating = false;
+
+  /// Somebody with an invite link is most likely new here.
+  late bool _creating = _inviter != null;
+  final String? _inviter = Referral.instance.by;
   bool _busy = false;
   String? _error;
   Uint8List? _photo;
@@ -325,6 +329,15 @@ class _AuthScreenState extends State<AuthScreen> {
                           textAlign: TextAlign.center,
                           style: TextStyle(color: colors.secondary),
                         ),
+                      ],
+                      if (_creating && _inviter != null) ...[
+                        const SizedBox(height: 8),
+                        Text('@$_inviter invited you',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                color: colors.tint)),
                       ],
                       const SizedBox(height: 28),
                       if (_creating) ...[

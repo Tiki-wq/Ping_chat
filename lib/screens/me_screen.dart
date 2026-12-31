@@ -24,6 +24,7 @@ import 'appearance_screen.dart';
 import 'edit_profile_screen.dart';
 import 'feedback_screen.dart';
 import 'hidden_chats_screen.dart';
+import 'invite_screen.dart';
 import 'people_screen.dart';
 import 'privacy_screen.dart';
 import 'profile_screen.dart';
@@ -255,6 +256,17 @@ class _MeScreenState extends State<MeScreen> {
                   DataSaver.instance.setOn(value);
                   setState(() {});
                 },
+              ),
+            ],
+          ),
+          SettingsGroup(
+            title: 'Friends',
+            rows: [
+              SettingsRow(
+                icon: CupertinoIcons.gift_fill,
+                color: const Color(0xFF2F6BFF),
+                label: 'Invite friends',
+                onTap: () => openInvite(context, widget.service),
               ),
             ],
           ),

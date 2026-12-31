@@ -11,6 +11,7 @@ import '../games/match.dart';
 import '../models.dart';
 import '../nicknames.dart';
 import '../people.dart';
+import '../referral.dart';
 import '../truth_or_dare.dart';
 import '../wallpapers.dart';
 import 'announce.dart';
@@ -411,6 +412,7 @@ class OnlineChatService implements ChatService {
           ? 'That username is taken. Try another one.'
           : 'Could not create your account. Please try again.');
     }
+    await _thankInviter();
     _setMe(AppUser(id: uid, name: name, username: username));
   }
 
@@ -882,7 +884,7 @@ class OnlineChatService implements ChatService {
     }
   }
 
-  static const _maxCircle = 10;
+  static const _maxCircle = 25;
 
   Future<Map<String, Set<String>>> _loadCircle() async {
     final known = _circle;
@@ -890,7 +892,7 @@ class OnlineChatService implements ChatService {
         DateTime.now().difference(_circleAt) < const Duration(minutes: 10)) {
       return known;
     }
-    // A limit, because every friend of a friend counts as one read.
+    // A limit, so that people with many friends don't wait for this.
     final some = (friends.value.ids.toList()..shuffle()).take(_maxCircle);
     final lists = await Future.wait([
       for (final id in some)
@@ -926,7 +928,7 @@ class OnlineChatService implements ChatService {
 
   @override
   Future<List<Suggestion>> quickAdd(List<Conversation> mine) async {
-    const wanted = 12;
+    const wanted = 50;
     bool canAdd(String id) =>
         id != _uid &&
         !blocked.value.containsKey(id) &&
@@ -964,15 +966,34 @@ class OnlineChatService implements ChatService {
             mutuals: mutuals[user.id] ?? const [],
           ),
     ];
-    if (found.length < 10) {
+    if (found.length < wanted) {
       final known = {for (final s in found) s.user.id};
       found.addAll(await _somePeople(
-          10 - found.length, (id) => canAdd(id) && !known.contains(id)));
+          wanted - found.length, (id) => canAdd(id) && !known.contains(id)));
     }
     for (final s in found) {
       People.instance.put(s.user);
     }
     return found;
+  }
+
+  @override
+  Future<List<String>> referrals() async => [
+        for (final id
+            in await _server.call('my_referrals', const {}) as List? ??
+                const [])
+          '$id',
+      ];
+
+  /// Tells the server whose link this new account came from.
+  Future<void> _thankInviter() async {
+    final by = Referral.instance.by;
+    if (by == null) return;
+    try {
+      await _server
+          .call('refer', {'username': by}).timeout(const Duration(seconds: 15));
+      await Referral.instance.clear();
+    } catch (_) {} // Only the count is missing then.
   }
 
   @override
@@ -1361,8 +1382,11 @@ class OnlineChatService implements ChatService {
     final start =
         List.generate(4, (_) => letters[random.nextInt(letters.length)]).join();
     final byId = _db.collection('users');
-    addAll(await byId.startAtId(start).limit(12).get());
-    if (found.length < wanted) addAll(await byId.limit(12).get());
+    // Some of them don't fit, mostly because they are friends already.
+    final page =
+        wanted <= 5 ? 12 : min(120, wanted + friends.value.ids.length + 15);
+    addAll(await byId.startAtId(start).limit(page).get());
+    if (found.length < wanted) addAll(await byId.limit(page).get());
     return found.values.toList();
   }
 

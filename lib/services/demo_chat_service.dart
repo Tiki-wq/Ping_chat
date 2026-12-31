@@ -887,6 +887,9 @@ class DemoChatService implements ChatService {
       _people.where((u) => u.username == username.toLowerCase()).firstOrNull;
 
   @override
+  Future<List<String>> referrals() async => const ['tunde', 'sade'];
+
+  @override
   Stream<List<PastCall>> pastCalls() {
     final now = DateTime.now();
     return Stream.value([
