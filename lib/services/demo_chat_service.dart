@@ -722,6 +722,23 @@ class DemoChatService implements ChatService {
         fresh: 9,
         feedback: await openFeedback() ?? 0,
         verified: const ['amina'],
+        who: AdminPeople(online: [
+          _seen('amina', 0),
+          _seen('yusuf', 1),
+        ], active: [
+          _seen('amina', 0),
+          _seen('yusuf', 1),
+          _seen('sade', 95),
+        ], joined: [
+          _seen('emeka', 0),
+          _seen('sade', 42),
+          _seen('yusuf', 60 * 30),
+        ], activity: const {
+          'messages': 412,
+          'chats': 38,
+          'calls': 17,
+          'games': 9,
+        }),
         reports: [
           Report(
               id: 'r1',
@@ -732,6 +749,30 @@ class DemoChatService implements ChatService {
               at: DateTime.now().subtract(const Duration(hours: 2))),
         ],
       );
+
+  @override
+  Future<List<AdminPerson>> adminEveryone(String search, int skip) async => [
+        for (final (i, p) in _people.indexed)
+          if (i >= skip &&
+              '${p.username} ${p.name}'
+                  .toLowerCase()
+                  .contains(search.toLowerCase().replaceFirst('@', '')))
+            _seen(p.id, i * i * 50),
+      ];
+
+  @override
+  Future<List<int>> adminWeek(String what) async =>
+      const [210, 264, 188, 305, 372, 341, 412];
+
+  AdminPerson _seen(String id, int minutes) {
+    final user = _people.firstWhere((p) => p.id == id);
+    return (
+      id: id,
+      name: user.name,
+      username: user.username,
+      at: DateTime.now().subtract(Duration(minutes: minutes)),
+    );
+  }
 
   @override
   Future<void> setVerified(String userId, bool value) async {}

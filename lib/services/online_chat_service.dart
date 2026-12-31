@@ -603,9 +603,28 @@ class OnlineChatService implements ChatService {
   CollectionReference get _feedback => _db.collection('feedback');
 
   @override
-  Future<AdminView> adminView() async =>
-      AdminView.from(((await _server.call('admin_view', const {})) as Map)
-          .cast<String, dynamic>());
+  Future<AdminView> adminView() async {
+    Future<Map<String, dynamic>> ask(String name) async =>
+        ((await _server.call(name, const {})) as Map).cast<String, dynamic>();
+    final who = ask('admin_people')
+        .then<AdminPeople?>(AdminPeople.from)
+        .catchError((Object _) => null);
+    return AdminView.from(await ask('admin_view'), await who);
+  }
+
+  @override
+  Future<List<AdminPerson>> adminEveryone(String search, int skip) async =>
+      AdminPeople.list(await _server
+          .call('admin_everyone', {'search': search, 'skip': skip}));
+
+  @override
+  Future<List<int>> adminWeek(String what) async => [
+        for (final n in await _server.call('admin_week', {
+          'what': what,
+          'ahead': DateTime.now().timeZoneOffset.inMinutes,
+        }) as List)
+          (n as num).toInt(),
+      ];
 
   @override
   Future<void> setVerified(String userId, bool value) =>
