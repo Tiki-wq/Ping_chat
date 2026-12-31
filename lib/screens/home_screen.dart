@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import '../chat_locks.dart';
+import '../keep_native.dart' if (dart.library.js_interop) '../keep_web.dart';
 import '../models.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
@@ -45,6 +46,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _openLink());
+    keepStorage();
   }
 
   @override
