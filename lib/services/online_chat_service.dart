@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import '../db/db.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier, setEquals;
 
+import '../admin.dart';
 import '../feedback.dart';
 import '../hidden_chats.dart';
 import '../games/match.dart';
@@ -571,6 +572,19 @@ class OnlineChatService implements ChatService {
   // --------------------------------------------------------------- feedback
 
   CollectionReference get _feedback => _db.collection('feedback');
+
+  @override
+  Future<AdminView> adminView() async =>
+      AdminView.from(((await _server.call('admin_view', const {})) as Map)
+          .cast<String, dynamic>());
+
+  @override
+  Future<void> setVerified(String userId, bool value) =>
+      _server.call('admin_verify', {'who': userId, 'value': value});
+
+  @override
+  Future<void> setReportDone(String id, bool done) =>
+      _server.call('admin_report_done', {'report': id, 'value': done});
 
   @override
   Future<void> sendFeedback(NewFeedback note) {
