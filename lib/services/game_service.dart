@@ -4,11 +4,12 @@ import 'dart:math';
 import '../db/db.dart';
 
 import '../games/charades.dart';
-import '../games/debate.dart';
 import '../games/ludo.dart';
 import '../games/match.dart';
 import '../games/quiz.dart';
 import '../games/whot.dart';
+import '../games/word_book.dart';
+import '../games/words.dart';
 import '../models.dart';
 import 'live_streams.dart';
 
@@ -191,6 +192,7 @@ class DemoGameService implements GameService {
   static const _think = Duration(milliseconds: 1100);
 
   final Random _random;
+  var _book = const WordBook('');
   final _changes = StreamController<void>.broadcast();
   final Map<String, Map<String, Match>> _all = {};
   final Map<String, List<OwnQuestion>> _own = {};
@@ -207,6 +209,7 @@ class DemoGameService implements GameService {
   @override
   Future<Match> start(Conversation chat, PlayKind kind) async {
     _chats[chat.id] = chat;
+    if (kind == PlayKind.words) _book = await loadWordBook();
     final match = Match.create(
         id: 'g${_next++}',
         kind: kind,
@@ -253,9 +256,8 @@ class DemoGameService implements GameService {
             : Quiz.bot(m, id, _random, chat.members);
       case PlayKind.charades:
         return m.players.contains(id) ? Charades.bot(m, id, _random) : null;
-      case PlayKind.debate:
-        // Lets you go first.
-        return Debate.said(m).isEmpty ? null : Debate.bot(m, id, _random);
+      case PlayKind.words:
+        return m.turn == id ? Words.bot(m, id, _random, _book) : null;
     }
   }
 

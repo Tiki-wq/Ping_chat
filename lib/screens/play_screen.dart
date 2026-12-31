@@ -17,6 +17,7 @@ import '../widgets/games/play_parts.dart';
 import '../widgets/games/quiz_view.dart';
 import '../widgets/games/talk_views.dart';
 import '../widgets/games/whot_view.dart';
+import '../widgets/games/words_view.dart';
 import '../widgets/menu.dart';
 import 'story_screens.dart';
 
@@ -265,7 +266,7 @@ class _PlayScreenState extends State<PlayScreen> {
         PlayKind.ludo => LudoView(table),
         PlayKind.trivia || PlayKind.song => QuizView(table),
         PlayKind.charades => CharadesView(table),
-        PlayKind.debate => DebateView(table),
+        PlayKind.words => WordsView(table),
       };
 
   Widget _lobby(AppColors colors, Match m) {

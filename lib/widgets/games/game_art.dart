@@ -42,11 +42,11 @@ class GameLook {
               Color(0xFF291A5C), Color(0xFFE9E2FF), Color(0xFF7146E8))
           : const GameLook(
               Color(0xFFE3DAFF), Color(0xFF2E1475), Color(0xFF5B32D6)),
-      PlayKind.debate => isDark
+      PlayKind.words => isDark
           ? const GameLook(
-              Color(0xFF43200C), Color(0xFFFFE4D2), Color(0xFFC24A0B))
+              Color(0xFF0C3338), Color(0xFFD5F3F6), Color(0xFF0B7F8C))
           : const GameLook(
-              Color(0xFFFFD8BF), Color(0xFF5C2100), Color(0xFFB54309)),
+              Color(0xFFC9EBEF), Color(0xFF0A3F47), Color(0xFF0B7F8C)),
     };
   }
 }
@@ -117,8 +117,8 @@ class _Pieces extends CustomPainter {
         _record(canvas);
       case PlayKind.charades:
         _masks(canvas);
-      case PlayKind.debate:
-        _plate(canvas);
+      case PlayKind.words:
+        _letters(canvas);
     }
   }
 
@@ -295,64 +295,45 @@ class _Pieces extends CustomPainter {
     });
   }
 
-  void _plate(Canvas canvas) {
-    const middle = Offset(72, 60);
-    canvas.drawCircle(middle, 45, _fill(Colors.white));
-    canvas.drawCircle(middle, 36, _line(const Color(0xFFFFD8BF), 2));
-    canvas.drawPath(
-        Path()
-          ..moveTo(44, 58)
-          ..relativeCubicTo(-2, -15, 12, -24, 27, -22)
-          ..relativeCubicTo(16, -3, 30, 7, 28, 22)
-          ..relativeCubicTo(1, 15, -13, 25, -28, 23)
-          ..relativeCubicTo(-15, 2, -28, -8, -27, -23)
-          ..close(),
-        _fill(const Color(0xFFE4570F)));
-    final grain = _line(const Color(0xFFFFB27A), 3.2);
-    for (final (x, y, dx, dy) in const [
-      (56.0, 52.0, 5.0, -3.0),
-      (66.0, 46.0, 5.0, 3.0),
-      (79.0, 46.0, 4.0, 3.0),
-      (88.0, 56.0, 3.0, 4.0),
-      (60.0, 63.0, 5.0, 2.0),
-      (71.0, 58.0, 5.0, -2.0),
-      (82.0, 66.0, -4.0, 4.0),
-      (66.0, 73.0, 5.0, -2.0),
-    ]) {
-      canvas.drawLine(Offset(x, y), Offset(x + dx, y + dy), grain);
-    }
-    for (final (x, y, turn) in const [
-      (93.0, 77.0, -24.0),
-      (80.0, 84.0, -6.0)
-    ]) {
+  void _letters(Canvas canvas) {
+    void tile(double x, double y, double turn, String letter, int worth,
+        {bool isStrong = false}) {
       _at(canvas, x, y, turn, () {
-        final dodo =
-            Rect.fromCenter(center: Offset.zero, width: 20, height: 14);
-        canvas.drawOval(dodo, _fill(const Color(0xFFFFC933)));
-        canvas.drawOval(dodo, _line(const Color(0xFFB87A00), 2));
+        final box = _box(-15.5, -15.5, 31, 31, 7);
+        canvas.drawRRect(box.inflate(2), _fill(look.ground));
+        canvas.drawRRect(
+            box, _fill(isStrong ? const Color(0xFF0B7F8C) : Colors.white));
+        final ink = isStrong ? Colors.white : const Color(0xFF0A3F47);
+        _write(canvas, letter, 20, ink, const Offset(-1, 0));
+        _write(canvas, '$worth', 7.5, ink, const Offset(10.5, 10));
       });
     }
-    canvas.drawPath(
-        Path()
-          ..moveTo(50, 80)
-          ..relativeQuadraticBezierTo(2, -12, 14, -10)
-          ..relativeQuadraticBezierTo(-2, 11, -14, 10)
-          ..close(),
-        _fill(const Color(0xFF1E9E57)));
-    canvas.drawPath(
-        Path()
-          ..moveTo(17, 30)
-          ..lineTo(17, 86)
-          ..moveTo(11, 30)
-          ..lineTo(11, 43)
-          ..quadraticBezierTo(11, 49, 17, 49)
-          ..quadraticBezierTo(23, 49, 23, 43)
-          ..lineTo(23, 30)
-          ..moveTo(128, 86)
-          ..lineTo(128, 30)
-          ..quadraticBezierTo(119, 38, 120, 54)
-          ..lineTo(128, 54),
-        _line(look.ink, 4));
+
+    // Two words that share a letter.
+    tile(34, 26, 0, 'O', 1, isStrong: true);
+    tile(68, 26, 0, 'G', 2);
+    tile(102, 26, 0, 'A', 1);
+    tile(34, 60, 0, 'Y', 4);
+    tile(34, 94, 0, 'A', 1);
+    tile(96, 78, 14, 'Z', 6);
+  }
+
+  static void _write(
+      Canvas canvas, String text, double size, Color color, Offset middle) {
+    final painter = TextPainter(
+      text: TextSpan(
+          text: text,
+          style: TextStyle(
+              fontFamily: 'Figtree',
+              fontSize: size,
+              height: 1,
+              fontWeight: FontWeight.w800,
+              color: color)),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    painter.paint(
+        canvas, middle - Offset(painter.width / 2, painter.height / 2));
+    painter.dispose();
   }
 
   @override

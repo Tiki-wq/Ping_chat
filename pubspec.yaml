@@ -33,6 +33,7 @@ flutter:
     - assets/logo.png
     - assets/sounds/
     - assets/stickers/
+    - assets/words/words.txt
   fonts:
     - family: Figtree
       fonts:
