@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 
+import '../admin.dart';
 import '../feedback.dart';
 import '../hidden_chats.dart';
 import '../models.dart';
@@ -75,6 +76,11 @@ abstract class ChatService {
   Future<Uint8List?> feedbackPhoto(String id);
   Future<void> setFeedbackDone(FeedbackNote note, bool done);
   Future<void> deleteFeedback(FeedbackNote note);
+
+  // For the admin page. The server refuses everybody else.
+  Future<AdminView> adminView();
+  Future<void> setVerified(String userId, bool value);
+  Future<void> setReportDone(String id, bool done);
 
   // Friends.
 

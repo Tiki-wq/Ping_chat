@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
 
+import '../admin.dart';
 import '../feedback.dart';
 import '../hidden_chats.dart';
 import '../models.dart';
@@ -694,6 +695,31 @@ class DemoChatService implements ChatService {
         onCancel: () => _feedback.removeListener(send));
     return out.stream;
   }
+
+  @override
+  Future<AdminView> adminView() async => AdminView(
+        people: 215,
+        online: 12,
+        today: 84,
+        fresh: 9,
+        feedback: await openFeedback() ?? 0,
+        verified: const ['amina'],
+        reports: [
+          Report(
+              id: 'r1',
+              from: 'sade',
+              about: 'emeka',
+              reason: 'Spam',
+              text: 'Double your money in 24 hours. Send me a message now!',
+              at: DateTime.now().subtract(const Duration(hours: 2))),
+        ],
+      );
+
+  @override
+  Future<void> setVerified(String userId, bool value) async {}
+
+  @override
+  Future<void> setReportDone(String id, bool done) async {}
 
   @override
   Future<Uint8List?> feedbackPhoto(String id) async => _feedbackPhotos[id];
