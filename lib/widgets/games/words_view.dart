@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../games/match.dart';
 import '../../games/word_book.dart';
@@ -58,6 +59,59 @@ class _WordsViewState extends State<WordsView> {
     super.initState();
     _deal();
     _open();
+    _firstTime();
+  }
+
+  /// Explains the game once.
+  Future<void> _firstTime() async {
+    const key = 'word_tiles_explained';
+    try {
+      final saved = await SharedPreferences.getInstance();
+      if (saved.getBool(key) ?? false) return;
+      await saved.setBool(key, true);
+    } catch (_) {
+      return;
+    }
+    if (mounted && widget.table.isPlaying) await showWordsHelp(context);
+  }
+
+  /// Puts a good word on the board. You still decide whether to play it.
+  Future<void> _hint() async {
+    final book = _book;
+    if (book == null || _busy) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _busy = true;
+      _down.clear();
+      _picked = null;
+    });
+    // Shows that it is looking.
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    if (!mounted) return;
+    final found = Words.find(_m, _myId, book);
+    if (found == null) {
+      setState(() => _busy = false);
+      messenger.showSnackBar(const SnackBar(
+          content: Text('No word found. Try swapping some letters.')));
+      return;
+    }
+    final isCounted = await widget.table.move((m) => Words.useHint(m, _myId));
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (!isCounted || !widget.table.isMyTurn) return;
+      _down.clear();
+      final free = [..._mine];
+      found.forEach((square, letter) {
+        final isBlank = letter == letter.toLowerCase();
+        final i =
+            free.indexWhere((t) => isBlank ? t.isBlank : t.letter == letter);
+        if (i < 0) return;
+        final tile = free.removeAt(i);
+        if (isBlank) tile.as = letter;
+        _down[square] = tile;
+      });
+    });
   }
 
   Future<void> _open() async {
@@ -266,9 +320,27 @@ class _WordsViewState extends State<WordsView> {
                                         Words.swap(m, _myId, letters, _random));
                                   })),
                   ])
-                : BigButton(label,
-                    color: look.button,
-                    onTap: isGood && table.isMyTurn && !_busy ? _play : null),
+                : Row(children: [
+                    SizedBox(
+                      width: 118,
+                      child: BigButton('Hint  ${Words.hintsLeft(m, _myId)}',
+                          quiet: true,
+                          onTap: table.isMyTurn &&
+                                  !_busy &&
+                                  _book != null &&
+                                  Words.hintsLeft(m, _myId) > 0
+                              ? _hint
+                              : null),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: BigButton(_busy ? 'One moment…' : label,
+                          color: look.button,
+                          onTap: isGood && table.isMyTurn && !_busy
+                              ? _play
+                              : null),
+                    ),
+                  ]),
           ),
           if (_noBook)
             TextButton(
@@ -307,7 +379,8 @@ class _WordsViewState extends State<WordsView> {
                 ? '1 letter left in the bag'
                 : '${Words.left(m)} letters left in the bag',
             style: TextStyle(fontSize: 13.5, color: colors.secondary)),
-        const SizedBox(height: 16),
+        _small('How to play', () => showWordsHelp(context)),
+        const SizedBox(height: 10),
       ],
     );
   }
@@ -439,6 +512,87 @@ class _WordsViewState extends State<WordsView> {
     );
   }
 }
+
+Future<void> showWordsHelp(BuildContext context) => showPingSheet<void>(
+      context,
+      title: 'How to play',
+      builder: (sheet) {
+        final colors = AppColors.of(sheet);
+        Widget step(Widget picture, String text) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 9),
+              child: Row(
+                children: [
+                  SizedBox(width: 92, child: Center(child: picture)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(text,
+                        style: TextStyle(
+                            fontSize: 15.5, height: 1.35, color: colors.text)),
+                  ),
+                ],
+              ),
+            );
+        Widget tiles(String letters, {int fresh = 0}) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < letters.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.all(1),
+                    child: LetterTile(letters[i],
+                        size: min(28, 90 / letters.length - 2),
+                        isOn: i >= letters.length - fresh),
+                  ),
+              ],
+            );
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              step(
+                  tiles('CAT', fresh: 3),
+                  'Make a word with your letters. The first one goes over the '
+                  'star.'),
+              step(
+                  tiles('CATS', fresh: 1),
+                  'After that, every word has to join one on the board. Here '
+                  'an S makes a new word.'),
+              step(
+                  const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _Empty(
+                          size: 30,
+                          extra: '2L',
+                          isMiddle: false,
+                          isOver: false),
+                      SizedBox(width: 4),
+                      _Empty(
+                          size: 30,
+                          extra: '3W',
+                          isMiddle: false,
+                          isOver: false),
+                    ],
+                  ),
+                  'Coloured squares give more: 2L doubles a letter, 3W counts '
+                  'the word three times.'),
+              step(const LetterTile('?', size: 30),
+                  'An empty tile can be any letter you like.'),
+              step(
+                  Text('Hint',
+                      style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: colors.tint)),
+                  'Stuck? Hint finds a word and puts it down for you. You have '
+                  '${Words.hints} in every game.'),
+              const SizedBox(height: 12),
+              BigButton('Got it', onTap: () => Navigator.pop(sheet)),
+            ],
+          ),
+        );
+      },
+    );
 
 class _Empty extends StatelessWidget {
   const _Empty({

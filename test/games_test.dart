@@ -387,6 +387,29 @@ void main() {
       expect(Words.points(m, 'b'), -7);
     });
 
+    test('a hint finds a word, five times', () {
+      var m = started(PlayKind.words, ['a', 'b'], 5);
+      final random = Random(5);
+      for (var i = 0; i < 12 && !m.isDone; i++) {
+        final found = Words.find(m, m.turn, book, random: random);
+        m = found == null
+            ? Words.pass(m, m.turn)
+            : Words.play(m, m.turn, found, book.has);
+      }
+      expect(Words.points(m, 'a') + Words.points(m, 'b'), greaterThan(150));
+      m = started(PlayKind.words, ['a', 'b'], 5);
+      for (var i = 0; i < Words.hints; i++) {
+        m = Words.useHint(m, 'a');
+        expect(m.turn, 'a');
+      }
+      expect(Words.hintsLeft(m, 'a'), 0);
+      expect(Words.hintsLeft(m, 'b'), Words.hints);
+      expect(() => Words.useHint(m, 'a'), throwsA(isA<NotAllowed>()));
+      // Only blanks and hard letters still work, or say that nothing fits.
+      expect(Words.find(table('QQVVQQV'), 'a', book), isNull);
+      expect(Words.find(table('??QVVXZ'), 'a', book), isNotNull);
+    });
+
     test('played to the end', () {
       for (var seed = 0; seed < 4; seed++) {
         final random = Random(seed);

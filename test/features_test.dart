@@ -17,7 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'word_tiles_explained': true});
     gamesAreOpen = true;
     // The list of one test must not reach the next.
     ChatLocks.instance.start(DemoChatService());
