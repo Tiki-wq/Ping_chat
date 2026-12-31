@@ -2,7 +2,15 @@
 
 A real-time messaging app built with Flutter and Supabase.
 
-One-to-one and group chats, photos, replies, reactions, typing dots, read receipts, unsend, search, and light and dark mode.
+**Live: https://ping-chat.masea.com.ng**
+
+- **Chats:** one-to-one and groups, photos, voice and video notes, replies, reactions, polls, events, view once, disappearing and scheduled messages, unsend, search
+- **Calls:** voice and video, one-to-one and in groups
+- **Stories, communities, friends and invitations**
+- **Games in a chat:** Whot, Ludo, Naija trivia, Guess the song, Pidgin charades and Word tiles
+- **Your own stickers**, chat themes, hidden and locked chats, light and dark mode
+- **Admin page:** who is online, who joined, reports, feedback and verified badges. It never shows what people write to each other.
+- **Private by design:** the database checks every read and write, with more than 400 automatic checks of those rules
 
 ## 1. Run the demo
 
@@ -85,21 +93,22 @@ This puts the server online and saves its address in `lib/push_config.dart`. Run
 | `lib/services/community_service.dart` | Communities for states, schools and more |
 | `lib/chat_locks.dart` | Hidden and locked chats, the same on all your devices |
 | `lib/widgets/` | Bubbles, message box, reactions, avatars |
-| `firestore.rules` | Who may read and change what |
-| `firestore.indexes.json` | What Firestore needs to list past calls |
+| `lib/screens/admin_screen.dart` | The admin page |
+| `lib/services/updates.dart` | Opens the newest version when a new one is online |
+| `move/` | How everything was moved from Firebase to Supabase. Not needed any more |
 
 ## Put the web app online
 
 ```
-flutter build web --release
-firebase deploy --only hosting
+sh deploy.sh
 ```
+
+This updates the notifications server, builds the app and puts it on Firebase Hosting. Phones that still have an older version open update themselves.
 
 ## Before a public launch
 
 - **Notifications:** turn them on with the steps above, and try them on real phones.
 - **Encryption:** chats are private to their members, but not end-to-end encrypted. The owner of the Supabase project can read them.
-- **Accounts:** add password reset, account deletion, and blocking and reporting. App stores expect these.
 - **Photos:** they are stored inside the database and limited to 800 KB. Move them to Supabase Storage as you grow.
 - **Chat PIN:** it keeps chats away from people who hold your phone. It does not encrypt them.
 - **Games:** the cards and words of a game are saved where everyone in the chat could read them with a changed app. Don't play for money.
