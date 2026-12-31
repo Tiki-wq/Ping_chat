@@ -106,6 +106,14 @@ sh deploy.sh
 
 This updates the notifications server, builds the app and puts it on Firebase Hosting. Phones that still have an older version open update themselves.
 
+## Keep a copy
+
+```
+sh backup.sh
+```
+
+Saves all accounts, chats and photos in `Ping backups` in your home folder, and checks that nothing is missing. Run it once a week. `sh backup/restore.sh FILE` puts a copy into a new, empty Supabase project. Never put a copy online: everybody's messages are in it.
+
 ## Before a public launch
 
 - **Notifications:** turn them on with the steps above, and try them on real phones.

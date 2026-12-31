@@ -60,3 +60,8 @@ node_modules/
 *service-account*.json
 *firebase-adminsdk*.json
 /move/paused
+
+# Copies of the database never belong here
+/backup/node_modules/
+*.json.gz
+*.json.gz.half
