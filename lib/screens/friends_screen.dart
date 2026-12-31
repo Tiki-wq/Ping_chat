@@ -6,6 +6,7 @@ import '../models.dart';
 import '../people.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
+import '../widgets/card_list.dart';
 import '../widgets/motion.dart';
 import '../widgets/person_tile.dart';
 import '../widgets/pull_to_refresh.dart';
@@ -155,11 +156,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text('Friends',
-                        style: TextStyle(
-                            fontSize: 34,
-                            fontWeight: FontWeight.w800,
-                            color: colors.text)),
+                    child: Text('Friends', style: pageTitle(colors)),
                   ),
                   ListenableBuilder(
                     listenable: _service.friends,
@@ -185,7 +182,11 @@ class _FriendsScreenState extends State<FriendsScreen> {
                 placeholder: 'Find people by username',
                 onChanged: _search,
                 backgroundColor: colors.field,
-                style: TextStyle(color: colors.text, fontSize: 17),
+                borderRadius: BorderRadius.circular(23),
+                padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
+                prefixInsets: const EdgeInsets.only(left: 14),
+                style: TextStyle(
+                    color: colors.text, fontSize: 17, fontFamily: appFont),
               ),
             ),
             Expanded(
@@ -222,15 +223,18 @@ class _FriendsScreenState extends State<FriendsScreen> {
             _note(colors, 'Search failed. Check your connection.')
           else if (_results.isEmpty)
             _note(colors, 'Nobody found with that username.'),
-          for (final user in _results)
-            PersonTile(
-              key: ValueKey(user.id),
-              id: user.id,
-              name: user.name,
-              detail: '@${user.username}',
-              onTap: () => openProfile(context, _service, user),
-              trailing: [FriendButton(service: _service, user: user)],
-            ),
+          if (_results.isNotEmpty)
+            CardGroup(children: [
+              for (final user in _results)
+                PersonTile(
+                  key: ValueKey(user.id),
+                  id: user.id,
+                  name: user.name,
+                  detail: '@${user.username}',
+                  onTap: () => openProfile(context, _service, user),
+                  trailing: [FriendButton(service: _service, user: user)],
+                ),
+            ]),
         ],
       );
 
@@ -263,7 +267,8 @@ class _FriendsScreenState extends State<FriendsScreen> {
     var row = 0;
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.only(bottom: 144),
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 76),
       children: [
         if (friends.isRefused)
           _note(colors,
@@ -311,39 +316,44 @@ class _FriendsScreenState extends State<FriendsScreen> {
             incoming.isEmpty ? null : incoming.length),
         if (incoming.isEmpty)
           _note(colors, 'No requests right now. New ones show up here.'),
-        for (final id in incoming)
-          FadeSlideIn(
-            key: ValueKey('in $id'),
-            index: row++,
-            child: PersonTile(
-              id: id,
-              name: _user(id).name,
-              detail: '@${_user(id).username}',
-              onTap: () => openProfile(context, _service, _user(id)),
-              trailing: [
-                FriendButton(service: _service, user: _user(id)),
-                _dismiss(colors, 'Turn down',
-                    () => _try(() => _service.dropRequest(id))),
-              ],
-            ),
-          ),
+        if (incoming.isNotEmpty)
+          CardGroup(children: [
+            for (final id in incoming)
+              FadeSlideIn(
+                key: ValueKey('in $id'),
+                index: row++,
+                child: PersonTile(
+                  id: id,
+                  name: _user(id).name,
+                  detail: '@${_user(id).username}',
+                  onTap: () => openProfile(context, _service, _user(id)),
+                  trailing: [
+                    FriendButton(service: _service, user: _user(id)),
+                    _dismiss(colors, 'Turn down',
+                        () => _try(() => _service.dropRequest(id))),
+                  ],
+                ),
+              ),
+          ]),
         if (newFollowers.isNotEmpty) ...[
           _heading(colors, 'New followers', null),
-          for (final id in newFollowers)
-            FadeSlideIn(
-              key: ValueKey('follower $id'),
-              index: row++,
-              child: PersonTile(
-                id: id,
-                name: _user(id).name,
-                detail: 'Started following you',
-                onTap: () => openProfile(context, _service, _user(id)),
-                trailing: [
-                  FollowButton(service: _service, user: _user(id)),
-                  const SizedBox(width: 8),
-                ],
+          CardGroup(children: [
+            for (final id in newFollowers)
+              FadeSlideIn(
+                key: ValueKey('follower $id'),
+                index: row++,
+                child: PersonTile(
+                  id: id,
+                  name: _user(id).name,
+                  detail: 'Started following you',
+                  onTap: () => openProfile(context, _service, _user(id)),
+                  trailing: [
+                    FollowButton(service: _service, user: _user(id)),
+                    const SizedBox(width: 8),
+                  ],
+                ),
               ),
-            ),
+          ]),
         ],
         _heading(colors, 'Quick add', null),
         if (_quickAdd == null)
@@ -354,22 +364,26 @@ class _FriendsScreenState extends State<FriendsScreen> {
         else if (quick.isEmpty)
           _note(colors,
               'Nobody new right now. Send people your invite link instead.'),
-        for (final s in quick)
-          FadeSlideIn(
-            key: ValueKey('quick ${s.user.id}'),
-            index: row++,
-            child: PersonTile(
-              id: s.user.id,
-              name: s.user.name,
-              detail:
-                  s.mutuals.isEmpty ? s.reason : mutualCount(s.mutuals.length),
-              onTap: () => openProfile(context, _service, s.user),
-              trailing: [
-                FriendButton(service: _service, user: s.user),
-                _dismiss(colors, 'Hide', () => _hide(s.user.id)),
-              ],
-            ),
-          ),
+        if (quick.isNotEmpty)
+          CardGroup(children: [
+            for (final s in quick)
+              FadeSlideIn(
+                key: ValueKey('quick ${s.user.id}'),
+                index: row++,
+                child: PersonTile(
+                  id: s.user.id,
+                  name: s.user.name,
+                  detail: s.mutuals.isEmpty
+                      ? s.reason
+                      : mutualCount(s.mutuals.length),
+                  onTap: () => openProfile(context, _service, s.user),
+                  trailing: [
+                    FriendButton(service: _service, user: s.user),
+                    _dismiss(colors, 'Hide', () => _hide(s.user.id)),
+                  ],
+                ),
+              ),
+          ]),
       ],
     );
   }

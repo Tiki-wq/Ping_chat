@@ -34,7 +34,7 @@ class PersonTile extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 9, 12, 9),
+        padding: const EdgeInsets.fromLTRB(14, 9, 10, 9),
         child: Row(
           children: [
             Avatar(name: name, size: 50, userId: id),
@@ -88,7 +88,7 @@ class PillButton extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 38),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
-          color: quiet ? colors.field : AppColors.accent,
+          color: quiet ? colors.soft : AppColors.accent,
           borderRadius: BorderRadius.circular(19),
         ),
         child: Row(

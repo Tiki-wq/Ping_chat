@@ -24,6 +24,7 @@ import '../widgets/emoji_text.dart';
 import '../time_format.dart';
 import '../widgets/add_to_home.dart';
 import '../widgets/avatar.dart';
+import '../widgets/card_list.dart';
 import '../widgets/create_button.dart';
 import '../widgets/menu.dart';
 import '../widgets/motion.dart';
@@ -49,12 +50,19 @@ enum _Show {
 }
 
 class ChatsScreen extends StatefulWidget {
-  const ChatsScreen({super.key, required this.service, required this.chats});
+  const ChatsScreen(
+      {super.key,
+      required this.service,
+      required this.chats,
+      required this.onCreate});
 
   final ChatService service;
 
   /// Kept up to date for the other tabs.
   final ValueNotifier<List<Conversation>> chats;
+
+  /// Opens everything you can start.
+  final VoidCallback onCreate;
 
   @override
   State<ChatsScreen> createState() => _ChatsScreenState();
@@ -68,6 +76,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
   late AppUser _lastMe = widget.service.me!;
   AppUser get _me => _lastMe = widget.service.me ?? _lastMe;
   String _filter = '';
+  bool _searching = false;
   _Show _show = _Show.all;
 
   /// Only the first list plays the entrance animation.
@@ -488,8 +497,6 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     ));
   }
 
-  Future<void> _newChat() => newChat(context, widget.service, _chats);
-
   List<Conversation> _visible(List<Conversation> all) {
     final q = _filter.trim().toLowerCase();
     final shown = all.where((c) {
@@ -524,33 +531,47 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 10, 10, 6),
+              padding: const EdgeInsets.fromLTRB(20, 10, 12, 6),
               child: Row(
                 children: [
                   Expanded(
-                    child: Text('Chats',
-                        style: TextStyle(
-                            fontSize: 34,
-                            fontWeight: FontWeight.w700,
-                            color: colors.text)),
+                    child: Text('Chats', style: pageTitle(colors)),
                   ),
-                  IconButton(
-                    tooltip: 'New chat',
-                    onPressed: _newChat,
-                    icon: Icon(CupertinoIcons.square_pencil,
-                        color: colors.tint, size: 27),
+                  RoundButton(
+                    icon: _searching
+                        ? CupertinoIcons.xmark
+                        : CupertinoIcons.search,
+                    label: _searching ? 'Close search' : 'Search',
+                    onTap: () => setState(() {
+                      _searching = !_searching;
+                      _filter = '';
+                    }),
+                  ),
+                  const SizedBox(width: 8),
+                  RoundButton(
+                    icon: CupertinoIcons.add,
+                    label: 'Create',
+                    isMain: true,
+                    onTap: widget.onCreate,
                   ),
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: CupertinoSearchTextField(
-                onChanged: (value) => setState(() => _filter = value),
-                backgroundColor: colors.field,
-                style: TextStyle(color: colors.text, fontSize: 17),
+            if (_searching)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                child: CupertinoSearchTextField(
+                  autofocus: true,
+                  placeholder: 'Search your chats',
+                  onChanged: (value) => setState(() => _filter = value),
+                  backgroundColor: colors.field,
+                  borderRadius: BorderRadius.circular(23),
+                  padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
+                  prefixInsets: const EdgeInsets.only(left: 14),
+                  style: TextStyle(
+                      color: colors.text, fontSize: 17, fontFamily: appFont),
+                ),
               ),
-            ),
             if (_filter.isEmpty) const SetupStrip(),
             if (_filter.isEmpty)
               StoryRow(
@@ -598,7 +619,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                               ? 'No results for “$_filter”.'
                               : switch (_show) {
                                   _Show.all =>
-                                    'No chats yet. Tap the pencil to start one.',
+                                    'No chats yet. Tap + to start one.',
                                   _Show.unread => 'You are all caught up.',
                                   _Show.groups => 'No groups yet.',
                                   _Show.archived =>
@@ -609,16 +630,10 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                     WidgetsBinding.instance.addPostFrameCallback((_) {
                       _entered = true;
                     });
-                    return ListView.separated(
-                      // Room for the feedback button.
-                      padding: const EdgeInsets.only(bottom: 144),
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      itemCount: chats.length + folders.length,
-                      separatorBuilder: (_, __) =>
-                          Divider(height: 1, indent: 82, color: colors.divider),
-                      itemBuilder: (_, i) {
+                    return CardList(
+                      bottom: MediaQuery.paddingOf(context).bottom + 76,
+                      count: chats.length + folders.length,
+                      builder: (_, i) {
                         if (i < folders.length) return folders[i];
                         final chat = chats[i - folders.length];
                         return _entered
@@ -730,7 +745,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                       width: 38,
                       height: 38,
                       decoration: BoxDecoration(
-                          shape: BoxShape.circle, color: colors.field),
+                          shape: BoxShape.circle, color: colors.soft),
                       child: Icon(icon, size: 19, color: colors.tint),
                     ),
                   ),
@@ -834,11 +849,11 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
       onLongPress: () => _chatMenu(c),
       onSecondaryTap: () => _chatMenu(c),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+        padding: const EdgeInsets.fromLTRB(14, 10, 16, 10),
         child: Row(
           children: [
-            Avatar.chat(c, _me.id, size: 54),
-            const SizedBox(width: 12),
+            Avatar.chat(c, _me.id, size: 52),
+            const SizedBox(width: 13),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -851,7 +866,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                                 fontSize: 17,
-                                fontWeight: FontWeight.w600,
+                                fontWeight: FontWeight.w700,
                                 color: colors.text)),
                       ),
                       const SizedBox(width: 8),
@@ -892,7 +907,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                         ),
                       Text(listTime(c.updatedAt),
                           style:
-                              TextStyle(fontSize: 14, color: colors.secondary)),
+                              TextStyle(fontSize: 13, color: colors.secondary)),
                     ],
                   ),
                   const SizedBox(height: 2),

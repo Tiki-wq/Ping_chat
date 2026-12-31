@@ -208,8 +208,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (presence == null) return null;
     if (presence.isOnline) return 'Online';
     final day = dayLabel(presence.at);
-    return 'Last seen ${day == 'Today' ? 'today' : day == 'Yesterday' ? 'yesterday' : day} '
-        'at ${clock(presence.at)}';
+    // Short, because it stands beside the call buttons.
+    return switch (day) {
+      'Today' => 'Last seen ${clock(presence.at)}',
+      'Yesterday' => 'Last seen yesterday',
+      _ => 'Last seen $day',
+    };
   }
 
   void _listenToMessages() {
@@ -743,87 +747,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
     return Scaffold(
       appBar: AppBar(
-        toolbarHeight: _seen == null ? 78 : 94,
-        centerTitle: true,
+        toolbarHeight: 76,
+        titleSpacing: 0,
+        centerTitle: false,
+        automaticallyImplyLeading: false,
         backgroundColor: colors.background,
         surfaceTintColor: Colors.transparent,
-        shape: Border(bottom: BorderSide(color: colors.divider)),
-        leading: IconButton(
-          tooltip: 'Back',
-          icon: Icon(CupertinoIcons.back, color: colors.tint, size: 30),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        actions: [
-          if (conversation != null &&
-              !_covered &&
-              blockedName == null &&
-              widget.service.calls != null) ...[
-            IconButton(
-              tooltip: 'Voice call',
-              onPressed: () => _call(video: false),
-              icon: Icon(CupertinoIcons.phone, color: colors.tint, size: 25),
-            ),
-            IconButton(
-              tooltip: 'Video call',
-              onPressed: () => _call(video: true),
-              icon: Icon(CupertinoIcons.video_camera,
-                  color: colors.tint, size: 31),
-            ),
-          ],
-        ],
-        title: conversation == null
-            ? null
-            : GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _covered ? null : () => _openInfo(conversation),
-                child: Semantics(
-                  button: true,
-                  hint: 'Opens chat settings',
-                  child: Column(
-                    children: [
-                      Avatar.chat(conversation, _myId, size: 42),
-                      const SizedBox(height: 4),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (conversation.vanishAfter != null)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 4),
-                              child: Icon(CupertinoIcons.timer,
-                                  size: 13,
-                                  color: colors.secondary,
-                                  semanticLabel: 'Disappearing messages on'),
-                            ),
-                          Flexible(
-                            child: EmojiText(
-                              conversation.titleFor(_myId),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w500,
-                                  color: colors.text),
-                            ),
-                          ),
-                          if (conversation.streakNow > 0)
-                            Padding(
-                              padding: const EdgeInsets.only(left: 4),
-                              child: EmojiText('🔥${conversation.streakNow}',
-                                  style: TextStyle(
-                                      fontSize: 12.5, color: colors.text)),
-                            ),
-                          Icon(CupertinoIcons.chevron_right,
-                              size: 11, color: colors.secondary),
-                        ],
-                      ),
-                      if (_seen != null)
-                        Text(_seen!,
-                            style: TextStyle(
-                                fontSize: 12, color: colors.secondary)),
-                    ],
-                  ),
-                ),
-              ),
+        title: _header(colors, conversation, blockedName != null),
       ),
       // The chat stays alive below the cover, so nothing you typed is lost.
       body: Stack(
@@ -838,6 +768,118 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             ColoredBox(color: colors.background)
           else if (_covered)
             LockedCover(service: widget.service, chatId: widget.conversationId),
+        ],
+      ),
+    );
+  }
+
+  /// Who this chat is with, on a card at the top.
+  Widget _header(AppColors colors, Conversation? chat, bool isBlocked) {
+    Widget round(String label, IconData icon, double size, bool video) =>
+        Padding(
+          padding: const EdgeInsets.only(left: 6),
+          child: IconButton(
+            tooltip: label,
+            onPressed: () => _call(video: video),
+            style: IconButton.styleFrom(
+              fixedSize: const Size.square(46),
+              backgroundColor:
+                  AppColors.accent.withAlpha(colors.isDark ? 60 : 26),
+            ),
+            icon: Icon(icon, color: colors.tint, size: size),
+          ),
+        );
+    final seen = _seen;
+    return Container(
+      height: 62,
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      padding: const EdgeInsets.fromLTRB(4, 0, 8, 0),
+      decoration: BoxDecoration(
+          color: colors.field, borderRadius: BorderRadius.circular(31)),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: 'Back',
+            icon: Icon(CupertinoIcons.back, color: colors.text, size: 27),
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+          Expanded(
+            child: chat == null
+                ? const SizedBox()
+                : GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _covered ? null : () => _openInfo(chat),
+                    child: Semantics(
+                      button: true,
+                      hint: 'Opens chat settings',
+                      child: Row(
+                        children: [
+                          Avatar.chat(chat, _myId, size: 46),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: EmojiText(
+                                        chat.titleFor(_myId),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                            fontSize: 17,
+                                            fontWeight: FontWeight.w700,
+                                            color: colors.text),
+                                      ),
+                                    ),
+                                    if (chat.vanishAfter != null)
+                                      Padding(
+                                        padding: const EdgeInsets.only(left: 5),
+                                        child: Icon(CupertinoIcons.timer,
+                                            size: 14,
+                                            color: colors.secondary,
+                                            semanticLabel:
+                                                'Disappearing messages on'),
+                                      ),
+                                    if (chat.streakNow > 0)
+                                      Padding(
+                                        padding: const EdgeInsets.only(left: 5),
+                                        child: EmojiText('🔥${chat.streakNow}',
+                                            style: TextStyle(
+                                                fontSize: 13.5,
+                                                color: colors.text)),
+                                      ),
+                                  ],
+                                ),
+                                if (seen != null)
+                                  Text(seen,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w500,
+                                          color: seen == 'Online'
+                                              ? Color(colors.isDark
+                                                  ? 0xFF5FD08F
+                                                  : 0xFF157A41)
+                                              : colors.secondary)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+          ),
+          if (chat != null &&
+              !_covered &&
+              !isBlocked &&
+              widget.service.calls != null) ...[
+            round('Voice call', CupertinoIcons.phone_fill, 21, false),
+            round('Video call', CupertinoIcons.video_camera_solid, 27, true),
+          ],
         ],
       ),
     );

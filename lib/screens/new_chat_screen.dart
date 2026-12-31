@@ -183,7 +183,11 @@ class _NewChatScreenState extends State<NewChatScreen> {
               placeholder: 'Search by username',
               onChanged: _queryChanged,
               backgroundColor: colors.field,
-              style: TextStyle(color: colors.text, fontSize: 17),
+              borderRadius: BorderRadius.circular(23),
+              padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
+              prefixInsets: const EdgeInsets.only(left: 14),
+              style: TextStyle(
+                  color: colors.text, fontSize: 17, fontFamily: appFont),
             ),
           ),
           // In a new group it is always there, so the list doesn't jump.
