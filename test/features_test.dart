@@ -213,7 +213,7 @@ void main() {
         'Naija trivia',
         'Guess the song',
         'Pidgin charades',
-        'Jollof debate',
+        'Word tiles',
       ]) {
         await tester.scrollUntilVisible(find.text(title).last, 120,
             scrollable: find.byType(Scrollable).last);

@@ -252,7 +252,7 @@ const PLAYS = {
   trivia: '🇳🇬 Naija trivia',
   song: '🎧 Guess the song',
   charades: '🎭 Pidgin charades',
-  debate: '🍛 Jollof debate',
+  words: '🔤 Word tiles',
 };
 
 function describe(m) {

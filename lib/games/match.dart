@@ -1,10 +1,10 @@
 import 'dart:math';
 
 import 'charades.dart';
-import 'debate.dart';
 import 'ludo.dart';
 import 'quiz.dart';
 import 'whot.dart';
+import 'words.dart';
 
 /// The games you can play in a chat.
 enum PlayKind {
@@ -14,7 +14,8 @@ enum PlayKind {
   trivia('Naija trivia', '🇳🇬', 'Ten questions about home.', 1, 50),
   song('Guess the song', '🎧', 'Afrobeats hits, told in emojis.', 1, 50),
   charades('Pidgin charades', '🎭', 'Describe it. They guess it.', 2, 12),
-  debate('Jollof debate', '🍛', 'Pick a side, make your case, vote.', 1, 50);
+  words(
+      'Word tiles', '🔤', 'Cross words on the board. Most points wins.', 2, 4);
 
   const PlayKind(this.title, this.emoji, this.about, this.min, this.max);
 
@@ -26,10 +27,11 @@ enum PlayKind {
 
   /// People sit down before these start. The others are open to everyone in
   /// the chat from the start, each at their own pace.
-  bool get hasLobby => this == whot || this == ludo || this == charades;
+  bool get hasLobby =>
+      this == whot || this == ludo || this == charades || this == words;
 
   /// Takes your own questions.
-  bool get hasQuestions => this == trivia || this == charades || this == debate;
+  bool get hasQuestions => this == trivia || this == charades;
 
   static PlayKind? byName(Object? name) =>
       values.where((k) => k.name == name).firstOrNull;
@@ -111,22 +113,31 @@ class Match {
   /// When the last move was.
   final DateTime? movedAt;
 
-  static const patience = Duration(seconds: 60);
+  /// Words take longer to think about.
+  static Duration patienceOf(PlayKind kind) => kind == PlayKind.words
+      ? const Duration(minutes: 5)
+      : const Duration(seconds: 60);
 
-  /// True if the player whose turn it is has been away for a minute, so
+  /// Where one person moves at a time.
+  static bool hasTurns(PlayKind kind) =>
+      kind == PlayKind.whot || kind == PlayKind.ludo || kind == PlayKind.words;
+
+  /// True if the player whose turn it is has been away for a while, so
   /// somebody else may pass their turn.
   bool get isStuck =>
       status == MatchStatus.playing &&
-      (kind == PlayKind.whot || kind == PlayKind.ludo) &&
+      hasTurns(kind) &&
       movedAt != null &&
-      DateTime.now().difference(movedAt!) > patience;
+      DateTime.now().difference(movedAt!) > patienceOf(kind);
 
   /// Goes to market for them, or lets them miss their roll.
   Match passTurn() => !isStuck
       ? this
-      : kind == PlayKind.whot
-          ? Whot.pick(this, turn)
-          : Ludo.miss(this);
+      : switch (kind) {
+          PlayKind.whot => Whot.pick(this, turn),
+          PlayKind.words => Words.pass(this, turn),
+          _ => Ludo.miss(this),
+        };
 
   bool get isDone => status == MatchStatus.done;
 
@@ -171,7 +182,6 @@ class Match {
     final mine = own.where((q) => q.kind == kind).toList();
     return switch (kind) {
       PlayKind.trivia || PlayKind.song => Quiz.setUp(match, random, mine),
-      PlayKind.debate => Debate.setUp(match, random, mine),
       PlayKind.charades => Charades.setUp(match, random, mine),
       _ => match,
     };
@@ -198,6 +208,7 @@ class Match {
       PlayKind.whot => Whot.begin(started, random),
       PlayKind.ludo => Ludo.begin(started),
       PlayKind.charades => Charades.begin(started),
+      PlayKind.words => Words.begin(started, random),
       _ => started,
     };
   }
@@ -215,6 +226,7 @@ class Match {
     final rest = copyWith(players: left, turn: next);
     return switch (kind) {
       PlayKind.whot => Whot.left(rest, userId),
+      PlayKind.words => Words.leave(rest, userId),
       PlayKind.ludo => Ludo.left(rest, userId, wasTurn: turn == userId),
       PlayKind.charades => Charades.left(rest, userId, wasTurn: turn == userId),
       _ => rest,
@@ -230,7 +242,7 @@ class Match {
         status: MatchStatus.done,
         turn: '',
         winners: winners,
-        scores: kind == PlayKind.whot || kind == PlayKind.ludo
+        scores: hasTurns(kind)
             ? {
                 for (final id in {...players, ...winners})
                   id: winners.contains(id) ? 10 : 2,

@@ -66,7 +66,6 @@ class _PlayCardState extends State<PlayCard> {
         done ? 'See the scores' : 'Play'
       );
     }
-    if (m.kind == PlayKind.debate) return (m.state['topic'] as String, 'Open');
     if (m.turn == widget.myId) return ('It’s your turn', 'Play');
     return ('${widget.nameOf(m.turn)}’s turn', isIn ? 'Open' : 'Watch');
   }
@@ -124,10 +123,8 @@ class _PlayCardState extends State<PlayCard> {
         final m = snapshot.data;
         final (text, action) = _words(m);
         return _pieces(GameLook.of(context, widget.play.kind), text, action,
-            isCall: m?.turn == widget.myId ||
-                action == 'Join' ||
-                action == 'Play' ||
-                (m?.kind == PlayKind.debate && !m!.isDone));
+            isCall:
+                m?.turn == widget.myId || action == 'Join' || action == 'Play');
       },
     );
   }

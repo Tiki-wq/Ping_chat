@@ -1,13 +1,14 @@
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ping_chat/games/charades.dart';
-import 'package:ping_chat/games/debate.dart';
 import 'package:ping_chat/games/ludo.dart';
 import 'package:ping_chat/games/match.dart';
 import 'package:ping_chat/games/questions.dart';
 import 'package:ping_chat/games/quiz.dart';
 import 'package:ping_chat/games/whot.dart';
+import 'package:ping_chat/games/words.dart';
 
 Match started(PlayKind kind, List<String> players, int seed,
     {List<OwnQuestion> own = const []}) {
@@ -41,6 +42,8 @@ void expectSaves(Object? value, {bool inList = false}) {
   }
 }
 
+final book = WordBook(File('assets/words/words.txt').readAsStringSync());
+
 void main() {
   for (final kind in PlayKind.values) {
     test('${kind.title} can be saved at every step', () {
@@ -50,8 +53,6 @@ void main() {
         var m = started(kind, people, seed, own: const [
           OwnQuestion(
               kind: PlayKind.trivia, text: 'Mine?', options: ['Yes', 'No']),
-          OwnQuestion(
-              kind: PlayKind.debate, text: 'Best?', options: ['This', 'That']),
           OwnQuestion(kind: PlayKind.charades, text: 'Mine'),
         ]);
         for (var i = 0; i < 80 && !m.isDone; i++) {
@@ -64,7 +65,7 @@ void main() {
             PlayKind.song =>
               Quiz.isFinished(m, id) ? m : Quiz.bot(m, id, random, people),
             PlayKind.charades => Charades.bot(m, people[i % 3], random) ?? m,
-            PlayKind.debate => Debate.bot(m, people[i % 3], random) ?? m,
+            PlayKind.words => Words.bot(m, id, random, book, tries: 60),
           };
         }
         expectSaves(m.state);
@@ -299,24 +300,119 @@ void main() {
     expect(Charades.isRight('keki', 'Keke'), isFalse);
   });
 
-  test('a debate counts votes, but none for yourself', () {
-    var m = started(PlayKind.debate, ['a'], 2);
-    m = Debate.argue(m, 'a', 0, 'Because');
-    m = Debate.argue(m, 'b', 1, 'No way');
-    expect(() => Debate.vote(m, 'a', 'a'), throwsA(isA<NotAllowed>()));
-    m = Debate.vote(m, 'a', 'b');
-    m = Debate.vote(m, 'c', 'b');
-    expect(Debate.count(m), [0, 2]);
-    m = Debate.end(m);
-    expect(m.winners, ['b']);
-    expect(m.scores['b'], 4);
+  group('word tiles', () {
+    Match table(String rack, {String board = '', String bag = 'EEEEEEEEEE'}) {
+      final m = started(PlayKind.words, ['a', 'b'], 1);
+      return m.copyWith(state: {
+        ...m.state,
+        if (board.isNotEmpty) 'board': board,
+        'bag': bag,
+        'racks': {'a': rack, 'b': 'AAAAAAA'},
+      });
+    }
+
+    const at = Words.middle;
+
+    test('the word list knows its words', () {
+      for (final word in ['aa', 'CAT', 'jollof', 'zzzs', 'suya', 'zebra']) {
+        expect(book.has(word), isTrue, reason: word);
+      }
+      for (final word in ['', 'a', 'qqq', 'jollo', 'jolloff', 'zzzzz']) {
+        expect(book.has(word), isFalse, reason: word);
+      }
+    });
+
+    test('counts letters, squares and crossing words', () {
+      var m = table('CATSXYZ');
+      expect(() => Words.play(m, 'a', {0: 'C', 1: 'A', 2: 'T'}, book.has),
+          throwsA(isA<NotAllowed>()));
+      expect(() => Words.play(m, 'a', {at: 'X', at + 1: 'Z'}, book.has),
+          throwsA(isA<NotAllowed>()));
+      expect(() => Words.play(m, 'a', {at: 'C', at + 2: 'T'}, book.has),
+          throwsA(isA<NotAllowed>()));
+      // C3 A1 T1, twice for the star.
+      m = Words.play(m, 'a', {at: 'C', at + 1: 'A', at + 2: 'T'}, book.has);
+      expect(Words.points(m, 'a'), 10);
+      expect(Words.rack(m, 'a').length, 7);
+      expect(m.turn, 'b');
+      expect(() => Words.play(m, 'a', {at + 3: 'S'}, book.has),
+          throwsA(isA<NotAllowed>()));
+      m = m.copyWith(turn: 'a');
+      final cats = Words.check(m, {at + 3: 'S'}, book.has);
+      expect(cats.words, ['CATS']);
+      expect(cats.points, 6);
+      // A word that touches nothing.
+      expect(() => Words.check(m, {0: 'A', 1: 'T'}, book.has),
+          throwsA(isA<NotAllowed>()));
+      // Does not run over the edge into the next row.
+      expect(() => Words.check(m, {at + 5: 'A', at + 6: 'T'}, book.has),
+          throwsA(isA<NotAllowed>()));
+    });
+
+    test('a blank is worth nothing, and all seven earn more', () {
+      final m = table('?AXXXXX');
+      final move =
+          Words.check(m, {at: 'c', at + 1: 'A', at + 2: 't'}, book.has);
+      expect(move.points, 2);
+      expect(() => Words.play(m, 'a', {at: 'c', at + 1: 'a'}, book.has),
+          throwsA(isA<NotAllowed>()));
+      const word = 'SEATING';
+      final all = {for (var i = 0; i < 7; i++) at - 3 + i: word[i]};
+      expect(Words.check(m, all, book.has).points, greaterThan(Words.bonus));
+    });
+
+    test('swapping keeps every letter, and quiet turns end it', () {
+      var m = started(PlayKind.words, ['a', 'b'], 3);
+      String letters(Match m) => ([
+            ...'${m.state['bag']}'.split(''),
+            for (final id in m.players) ...Words.rack(m, id).split(''),
+          ]..sort())
+              .join();
+      final before = letters(m);
+      m = Words.swap(m, 'a', Words.rack(m, 'a').split(''), Random(1));
+      expect(letters(m), before);
+      m = Words.pass(m, 'b');
+      m = Words.pass(m, 'a');
+      expect(m.isDone, isFalse);
+      m = Words.pass(m, 'b');
+      expect(m.isDone, isTrue);
+    });
+
+    test('finishing first takes the points of the others', () {
+      final m = Words.play(
+          table('AT', bag: ''), 'a', {at: 'A', at + 1: 'T'}, book.has);
+      expect(m.isDone, isTrue);
+      expect(m.winners, ['a']);
+      expect(Words.points(m, 'a'), 4 + 7);
+      expect(Words.points(m, 'b'), -7);
+    });
+
+    test('played to the end', () {
+      for (var seed = 0; seed < 4; seed++) {
+        final random = Random(seed);
+        var m = started(PlayKind.words, ['a', 'b', 'c'], seed);
+        for (var i = 0; i < 200 && !m.isDone; i++) {
+          m = Words.bot(m, m.turn, random, book, tries: 5000);
+          expect(Words.board(m).length, Words.size * Words.size);
+        }
+        expect(m.isDone, isTrue);
+        expect(m.scores.length, 3);
+        // Most of the letters found a place.
+        expect(Words.board(m).replaceAll('.', '').length, greaterThan(12));
+      }
+    });
   });
 
   test('leaving hands the game to the last one, or passes the turn', () {
     final two = started(PlayKind.whot, ['a', 'b'], 1).leave('a');
     expect(two.isDone, isTrue);
     expect(two.winners, ['b']);
-    for (final kind in [PlayKind.whot, PlayKind.ludo, PlayKind.charades]) {
+    for (final kind in [
+      PlayKind.whot,
+      PlayKind.ludo,
+      PlayKind.charades,
+      PlayKind.words,
+    ]) {
       final m = started(kind, ['a', 'b', 'c'], 1);
       final left = m.leave(m.turn);
       expect(left.players.length, 2);

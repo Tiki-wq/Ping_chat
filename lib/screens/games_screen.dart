@@ -243,7 +243,7 @@ class _Small extends StatelessWidget {
       );
 }
 
-/// Questions, words and topics that people in this chat added.
+/// Questions and words that people in this chat added.
 class QuestionsScreen extends StatefulWidget {
   const QuestionsScreen(
       {super.key, required this.service, required this.conversation});
@@ -275,16 +275,10 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       MenuItem(
           PlayKind.trivia, 'Trivia question', CupertinoIcons.question_circle),
       MenuItem(PlayKind.charades, 'Charades word', CupertinoIcons.textformat),
-      MenuItem(PlayKind.debate, 'Debate topic',
-          CupertinoIcons.bubble_left_bubble_right),
     ]);
     if (kind == null || !mounted) return;
     final question = await showPingSheet<OwnQuestion>(context,
-        title: switch (kind) {
-          PlayKind.trivia => 'New question',
-          PlayKind.charades => 'New word',
-          _ => 'New topic',
-        },
+        title: kind == PlayKind.trivia ? 'New question' : 'New word',
         builder: (_) => _QuestionForm(kind));
     if (question != null) {
       await _try(() =>
@@ -327,9 +321,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                        'Add trivia about your group, words for charades or '
-                        'topics to argue about.',
+                    Text('Add trivia about your group, or words for charades.',
                         textAlign: TextAlign.center,
                         style:
                             TextStyle(fontSize: 16, color: colors.secondary)),
@@ -408,7 +400,6 @@ class _QuestionFormState extends State<_QuestionForm> {
             'Another wrong answer (optional)',
             'Another wrong answer (optional)',
           ],
-        PlayKind.debate => const ['One side', 'The other side'],
         _ => const [],
       };
 

@@ -395,29 +395,3 @@ const charadesBank = <String, List<String>>{
   'Dash me': ['Give me free', 'I no wan pay'],
   'Chop life': ['Enjoy before you old', 'Spend the money'],
 };
-
-const debateBank = <(String, String, String)>[
-  ('Who cooks the best jollof?', 'Nigeria', 'Ghana'),
-  ('Which one goes with egusi?', 'Pounded yam', 'Eba'),
-  ('Garri: how do you drink it?', 'With sugar', 'No sugar'),
-  ('Where is life better?', 'Lagos', 'Abuja'),
-  ('What should come first in the pot?', 'Beans', 'Plantain'),
-  ('Best way around town?', 'Keke', 'Okada'),
-  ('Best party meat?', 'Asun', 'Suya'),
-  ('Should you stay or japa?', 'Stay and build', 'Japa now'),
-  ('Who pays on the first date?', 'Whoever asked', 'Split it'),
-  ('Best noodles?', 'With soup', 'Dry'),
-  ('Better for weddings?', 'Big owambe', 'Small and quiet'),
-  ('Better old school?', 'P-Square', 'Styl-Plus'),
-  ('Who is the GOAT?', 'Messi', 'Ronaldo'),
-  ('Send a text or a voice note?', 'Text', 'Voice note'),
-  ('Ice in your drink?', 'Plenty ice', 'No ice'),
-];
-
-const debateLines = [
-  'Everybody knows this one. No contest.',
-  'Ask your mother, she will tell you the same.',
-  'I have tried both, and I will never go back.',
-  'My whole street agrees with me.',
-  'The other side has no case at all.',
-];
