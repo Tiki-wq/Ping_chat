@@ -1,15 +1,15 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
+import '../db/db.dart';
 
-import '../daily_limit.dart';
 import '../games/charades.dart';
-import '../games/debate.dart';
 import '../games/ludo.dart';
 import '../games/match.dart';
 import '../games/quiz.dart';
 import '../games/whot.dart';
+import '../games/word_book.dart';
+import '../games/words.dart';
 import '../models.dart';
 import 'live_streams.dart';
 
@@ -40,13 +40,13 @@ class FirebaseGameService implements GameService {
   final LiveStreams _live;
   final _random = Random();
 
-  DocumentReference<Map<String, dynamic>> _chat(String id) =>
-      FirebaseFirestore.instance.collection('conversations').doc(id);
+  DocumentReference _chat(String id) =>
+      Db.instance.collection('conversations').doc(id);
 
-  CollectionReference<Map<String, dynamic>> _games(String chatId) =>
+  CollectionReference _games(String chatId) =>
       _chat(chatId).collection('games');
 
-  CollectionReference<Map<String, dynamic>> _questions(String chatId) =>
+  CollectionReference _questions(String chatId) =>
       _chat(chatId).collection('questions');
 
   static Match? _from(String id, Map<String, dynamic>? d) {
@@ -129,9 +129,9 @@ class FirebaseGameService implements GameService {
     // Web wraps errors thrown inside a transaction, so this keeps ours.
     NotAllowed? refused;
     try {
-      await FirebaseFirestore.instance.runTransaction((t) async {
+      await Db.instance.runTransaction((t) async {
         refused = null;
-        final doc = await DailyLimit.noting(() => t.get(ref));
+        final doc = await t.get(ref);
         final match = _from(doc.id, doc.data());
         if (match == null) {
           throw refused = const NotAllowed('This game is gone.');
@@ -147,13 +147,11 @@ class FirebaseGameService implements GameService {
       }, timeout: const Duration(seconds: 15));
     } catch (_) {
       if (refused != null) throw refused!;
-      throw NotAllowed(DailyLimit.isReached.value
-          ? DailyLimit.message
-          : 'That did not go through. Check your connection.');
+      throw const NotAllowed('That did not go through. Check your connection.');
     }
   }
 
-  static List<OwnQuestion> _read(QuerySnapshot<Map<String, dynamic>> s) => [
+  static List<OwnQuestion> _read(QuerySnapshot s) => [
         for (final doc in s.docs)
           if (PlayKind.byName(doc.data()['kind']) case final kind?)
             OwnQuestion(
@@ -194,6 +192,7 @@ class DemoGameService implements GameService {
   static const _think = Duration(milliseconds: 1100);
 
   final Random _random;
+  var _book = const WordBook('');
   final _changes = StreamController<void>.broadcast();
   final Map<String, Map<String, Match>> _all = {};
   final Map<String, List<OwnQuestion>> _own = {};
@@ -210,6 +209,7 @@ class DemoGameService implements GameService {
   @override
   Future<Match> start(Conversation chat, PlayKind kind) async {
     _chats[chat.id] = chat;
+    if (kind == PlayKind.words) _book = await loadWordBook();
     final match = Match.create(
         id: 'g${_next++}',
         kind: kind,
@@ -256,9 +256,8 @@ class DemoGameService implements GameService {
             : Quiz.bot(m, id, _random, chat.members);
       case PlayKind.charades:
         return m.players.contains(id) ? Charades.bot(m, id, _random) : null;
-      case PlayKind.debate:
-        // Lets you go first.
-        return Debate.said(m).isEmpty ? null : Debate.bot(m, id, _random);
+      case PlayKind.words:
+        return m.turn == id ? Words.bot(m, id, _random, _book) : null;
     }
   }
 

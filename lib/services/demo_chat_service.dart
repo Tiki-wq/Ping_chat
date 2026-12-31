@@ -4,10 +4,12 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
 
+import '../admin.dart';
 import '../feedback.dart';
 import '../hidden_chats.dart';
 import '../models.dart';
 import '../nicknames.dart';
+import '../own_stickers.dart';
 import '../people.dart';
 import '../truth_or_dare.dart';
 import '../wallpapers.dart';
@@ -22,6 +24,7 @@ class DemoChatService implements ChatService {
   DemoChatService() {
     People.instance.start(loadUser, loadGroupPhoto);
     Wallpapers.instance.start(this);
+    OwnStickers.instance.start(this);
     _seed();
   }
 
@@ -30,6 +33,7 @@ class DemoChatService implements ChatService {
         id: 'amina',
         name: 'Amina Bello',
         username: 'amina',
+        isVerified: true,
         bio: 'Party planner. Always early.',
         isPublic: true,
         note: 'Who has a speaker? 🔊',
@@ -79,7 +83,10 @@ class DemoChatService implements ChatService {
   final ValueNotifier<bool> offline = ValueNotifier(false);
 
   @override
-  Future<void> checkLimit() async {}
+  final ValueNotifier<bool> needsPassword = ValueNotifier(false);
+
+  @override
+  Future<void> changePassword(String password) async {}
 
   final List<SavedMessage> _saved = [];
 
@@ -569,6 +576,19 @@ class DemoChatService implements ChatService {
     Nicknames.instance.value = now;
   }
 
+  final _stickers = <OwnSticker>[];
+
+  @override
+  Future<List<OwnSticker>> loadStickers() async => [..._stickers];
+
+  @override
+  Future<void> saveSticker(OwnSticker sticker) async =>
+      _stickers.insert(0, sticker);
+
+  @override
+  Future<void> deleteSticker(String id) async =>
+      _stickers.removeWhere((s) => s.id == id);
+
   @override
   Future<Uint8List?> loadWallpaper(String conversationId) async =>
       _photos['wall $conversationId'];
@@ -681,6 +701,9 @@ class DemoChatService implements ChatService {
   Future<void> markStorySeen(Story story) async {}
 
   @override
+  Future<List<String>> seenStories() async => const [];
+
+  @override
   Future<List<String>> storyViewers(Story story) async =>
       const ['Amina Bello', 'Yusuf Danladi'];
 
@@ -770,6 +793,72 @@ class DemoChatService implements ChatService {
         onCancel: () => _feedback.removeListener(send));
     return out.stream;
   }
+
+  @override
+  Future<AdminView> adminView() async => AdminView(
+        people: 215,
+        online: 12,
+        today: 84,
+        fresh: 9,
+        feedback: await openFeedback() ?? 0,
+        verified: const ['amina'],
+        who: AdminPeople(online: [
+          _seen('amina', 0),
+          _seen('yusuf', 1),
+        ], active: [
+          _seen('amina', 0),
+          _seen('yusuf', 1),
+          _seen('sade', 95),
+        ], joined: [
+          _seen('emeka', 0),
+          _seen('sade', 42),
+          _seen('yusuf', 60 * 30),
+        ], activity: const {
+          'messages': 412,
+          'chats': 38,
+          'calls': 17,
+          'games': 9,
+        }),
+        reports: [
+          Report(
+              id: 'r1',
+              from: 'sade',
+              about: 'emeka',
+              reason: 'Spam',
+              text: 'Double your money in 24 hours. Send me a message now!',
+              at: DateTime.now().subtract(const Duration(hours: 2))),
+        ],
+      );
+
+  @override
+  Future<List<AdminPerson>> adminEveryone(String search, int skip) async => [
+        for (final (i, p) in _people.indexed)
+          if (i >= skip &&
+              '${p.username} ${p.name}'
+                  .toLowerCase()
+                  .contains(search.toLowerCase().replaceFirst('@', '')))
+            _seen(p.id, i * i * 50),
+      ];
+
+  @override
+  Future<List<int>> adminWeek(String what) async =>
+      const [210, 264, 188, 305, 372, 341, 412];
+
+  AdminPerson _seen(String id, int minutes) {
+    final user = _people.firstWhere((p) => p.id == id);
+    return (
+      id: id,
+      name: user.name,
+      username: user.username,
+      at: DateTime.now().subtract(Duration(minutes: minutes)),
+    );
+  }
+
+  @override
+  Future<void> setVerified(String userId, bool value) async {}
+
+  @override
+  Future<void> setReportDone(String id, bool done) async {}
 
   @override
   Future<Uint8List?> feedbackPhoto(String id) async => _feedbackPhotos[id];
@@ -962,6 +1051,9 @@ class DemoChatService implements ChatService {
   @override
   Future<AppUser?> findByUsername(String username) async =>
       _people.where((u) => u.username == username.toLowerCase()).firstOrNull;
+
+  @override
+  Future<List<String>> referrals() async => const ['tunde', 'sade'];
 
   @override
   Stream<List<PastCall>> pastCalls() {

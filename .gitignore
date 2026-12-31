@@ -55,10 +55,8 @@ key.properties
 # Cloud Functions packages
 node_modules/
 
-# The database server: passwords, keys and copies of the data
-/server/.env
-/server/*.json
-!/server/package.json
-!/server/package-lock.json
-/server/*.gz
-/server/*.db*
+# Private: copies of chats and keys
+/move/data/
+*service-account*.json
+*firebase-adminsdk*.json
+/move/paused

@@ -7,6 +7,7 @@ import '../models.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
 import '../widgets/emoji_text.dart';
+import '../widgets/games/game_art.dart';
 import '../widgets/games/play_parts.dart' show ScoreList;
 import '../widgets/menu.dart';
 import '../widgets/motion.dart';
@@ -38,15 +39,6 @@ class _GamesScreenState extends State<GamesScreen> {
   late final String _myId = widget.service.me!.id;
   PlayKind? _starting;
 
-  static const _looks = {
-    PlayKind.whot: [Color(0xFF9B2743), Color(0xFF6B1529)],
-    PlayKind.ludo: [Color(0xFF2F6BFF), Color(0xFF1B47B8)],
-    PlayKind.trivia: [Color(0xFF17803F), Color(0xFF0D5A2A)],
-    PlayKind.song: [Color(0xFFB52A78), Color(0xFF7C1A60)],
-    PlayKind.charades: [Color(0xFF7A4DF3), Color(0xFF4E2BB5)],
-    PlayKind.debate: [Color(0xFFC2500F), Color(0xFF8E3507)],
-  };
-
   String _nameOf(String id) =>
       id == _myId ? 'You' : widget.conversation.nameOf(id);
 
@@ -62,67 +54,36 @@ class _GamesScreenState extends State<GamesScreen> {
     }
   }
 
-  Widget _card(PlayKind kind) => gamesAreOpen
-      ? Pressable(onTap: () => _start(kind), child: _face(kind))
-      : Semantics(
-          label: '${kind.title}, coming soon',
-          excludeSemantics: true,
-          child: Stack(
-            fit: StackFit.passthrough,
-            children: [
-              Opacity(opacity: 0.45, child: _face(kind)),
-              Positioned(
-                top: 14,
-                right: 12,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                  decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(10)),
-                  child: const Text('Coming soon',
-                      textScaler: TextScaler.noScaling,
-                      style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF111318))),
-                ),
-              ),
-            ],
-          ),
-        );
-
-  Widget _face(PlayKind kind) => Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: _looks[kind]!),
-          borderRadius: BorderRadius.circular(24),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              height: 40,
+  Widget _card(PlayKind kind) {
+    final look = GameLook.of(context, kind);
+    final face = Container(
+      padding: const EdgeInsets.fromLTRB(14, 2, 14, 16),
+      decoration: BoxDecoration(
+          color: look.ground, borderRadius: BorderRadius.circular(26)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            height: 112,
+            child: Center(
               child: _starting == kind
-                  ? const CupertinoActivityIndicator(color: Colors.white)
-                  : EmojiText(kind.emoji, style: const TextStyle(fontSize: 32)),
+                  ? CupertinoActivityIndicator(color: look.ink, radius: 14)
+                  : FittedBox(fit: BoxFit.scaleDown, child: GameArt(kind)),
             ),
-            const SizedBox(height: 8),
-            Text(kind.title,
-                style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white)),
-            const SizedBox(height: 3),
-            Text(kind.about,
-                style: const TextStyle(
-                    fontSize: 13.5, height: 1.3, color: Colors.white)),
-          ],
-        ),
-      );
+          ),
+          Text(kind.title,
+              style: TextStyle(
+                  fontSize: 18, fontWeight: FontWeight.w800, color: look.ink)),
+          const SizedBox(height: 2),
+          Text(gamesAreOpen ? kind.about : 'Coming soon',
+              style: TextStyle(fontSize: 13.5, height: 1.3, color: look.ink)),
+        ],
+      ),
+    );
+    return gamesAreOpen
+        ? Pressable(onTap: () => _start(kind), child: face)
+        : Opacity(opacity: 0.55, child: face);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -170,8 +131,7 @@ class _GamesScreenState extends State<GamesScreen> {
                           horizontal: 20, vertical: 10),
                       child: Row(
                         children: [
-                          EmojiText(m.kind.emoji,
-                              style: const TextStyle(fontSize: 26)),
+                          _Small(m.kind),
                           const SizedBox(width: 14),
                           Expanded(
                             child: Column(
@@ -266,7 +226,24 @@ class _GamesScreenState extends State<GamesScreen> {
   }
 }
 
-/// Questions, words and topics that people in this chat added.
+class _Small extends StatelessWidget {
+  const _Small(this.kind);
+
+  final PlayKind kind;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 62,
+        height: 52,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+            color: GameLook.of(context, kind).ground,
+            borderRadius: BorderRadius.circular(15)),
+        child: GameArt(kind, width: 54),
+      );
+}
+
+/// Questions and words that people in this chat added.
 class QuestionsScreen extends StatefulWidget {
   const QuestionsScreen(
       {super.key, required this.service, required this.conversation});
@@ -298,16 +275,10 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       MenuItem(
           PlayKind.trivia, 'Trivia question', CupertinoIcons.question_circle),
       MenuItem(PlayKind.charades, 'Charades word', CupertinoIcons.textformat),
-      MenuItem(PlayKind.debate, 'Debate topic',
-          CupertinoIcons.bubble_left_bubble_right),
     ]);
     if (kind == null || !mounted) return;
     final question = await showPingSheet<OwnQuestion>(context,
-        title: switch (kind) {
-          PlayKind.trivia => 'New question',
-          PlayKind.charades => 'New word',
-          _ => 'New topic',
-        },
+        title: kind == PlayKind.trivia ? 'New question' : 'New word',
         builder: (_) => _QuestionForm(kind));
     if (question != null) {
       await _try(() =>
@@ -350,9 +321,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                        'Add trivia about your group, words for charades or '
-                        'topics to argue about.',
+                    Text('Add trivia about your group, or words for charades.',
                         textAlign: TextAlign.center,
                         style:
                             TextStyle(fontSize: 16, color: colors.secondary)),
@@ -431,7 +400,6 @@ class _QuestionFormState extends State<_QuestionForm> {
             'Another wrong answer (optional)',
             'Another wrong answer (optional)',
           ],
-        PlayKind.debate => const ['One side', 'The other side'],
         _ => const [],
       };
 

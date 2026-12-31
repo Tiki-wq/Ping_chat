@@ -8,6 +8,7 @@ import '../services/chat_service.dart';
 import '../theme.dart';
 import '../widgets/emoji_text.dart';
 import '../widgets/avatar.dart';
+import '../widgets/verified.dart';
 
 /// Pick one person for a chat, or several for a group.
 class NewChatScreen extends StatefulWidget {
@@ -183,7 +184,11 @@ class _NewChatScreenState extends State<NewChatScreen> {
               placeholder: 'Search by name or username',
               onChanged: _queryChanged,
               backgroundColor: colors.field,
-              style: TextStyle(color: colors.text, fontSize: 17),
+              borderRadius: BorderRadius.circular(23),
+              padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
+              prefixInsets: const EdgeInsets.only(left: 14),
+              style: TextStyle(
+                  color: colors.text, fontSize: 17, fontFamily: appFont),
             ),
           ),
           // In a new group it is always there, so the list doesn't jump.
@@ -271,11 +276,14 @@ class _NewChatScreenState extends State<NewChatScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  EmojiText(user.name,
-                      style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w500,
-                          color: colors.text)),
+                  VerifiedName(
+                      userId: user.id,
+                      size: 16,
+                      child: EmojiText(user.name,
+                          style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w500,
+                              color: colors.text))),
                   Text('@${user.username}',
                       style: TextStyle(color: colors.secondary)),
                 ],

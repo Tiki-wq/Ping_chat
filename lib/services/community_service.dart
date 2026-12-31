@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
+import '../db/db.dart';
 
 import '../models.dart';
 import 'live_streams.dart';
@@ -82,6 +82,9 @@ abstract class CommunityService {
   Future<void> leave(Community community);
   Future<int> size(String id);
 
+  /// The ids of the people who joined, the newest first.
+  Future<List<String>> members(String id);
+
   /// Newest first.
   Stream<List<CommunityPost>> posts(String id);
   Future<void> post(Community community, String text);
@@ -99,10 +102,9 @@ class FirebaseCommunityService implements CommunityService {
 
   static const _shown = 40;
 
-  FirebaseFirestore get _db => FirebaseFirestore.instance;
-  CollectionReference<Map<String, dynamic>> get _all =>
-      _db.collection('communities');
-  CollectionReference<Map<String, dynamic>> get _joined =>
+  Db get _db => Db.instance;
+  CollectionReference get _all => _db.collection('communities');
+  CollectionReference get _joined =>
       _db.collection('users').doc(_me.id).collection('communities');
 
   static Community? _from(String id, Map<String, dynamic> d) {
@@ -176,8 +178,19 @@ class FirebaseCommunityService implements CommunityService {
   Future<int> size(String id) async =>
       (await _all.doc(id).collection('members').count().get()).count ?? 0;
 
-  CollectionReference<Map<String, dynamic>> _posts(String id) =>
-      _all.doc(id).collection('posts');
+  @override
+  Future<List<String>> members(String id) async => [
+        for (final d in (await _all
+                .doc(id)
+                .collection('members')
+                .orderBy('at', descending: true)
+                .limit(500)
+                .get())
+            .docs)
+          d.id,
+      ];
+
+  CollectionReference _posts(String id) => _all.doc(id).collection('posts');
 
   @override
   Stream<List<CommunityPost>> posts(String id) => _live
@@ -298,9 +311,14 @@ class DemoCommunityService implements CommunityService {
   }
 
   @override
-  Future<int> size(String id) async =>
-      (_posts[id]?.map((p) => p.by).toSet().length ?? 0) +
-      (_joined.contains(id) ? 1 : 0);
+  Future<int> size(String id) async => (await members(id)).length;
+
+  @override
+  Future<List<String>> members(String id) async => [
+        if (_joined.contains(id)) 'me',
+        ...{for (final p in _posts[id] ?? const <CommunityPost>[]) p.by}
+            .where((by) => by != 'me'),
+      ];
 
   @override
   Stream<List<CommunityPost>> posts(String id) =>

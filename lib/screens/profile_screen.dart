@@ -6,6 +6,7 @@ import '../models.dart';
 import '../nicknames.dart';
 import '../people.dart';
 import '../services/chat_service.dart';
+import '../supabase_config.dart';
 import '../theme.dart';
 import '../time_format.dart';
 import '../widgets/avatar.dart';
@@ -19,21 +20,18 @@ import '../widgets/note_bubble.dart';
 import '../widgets/safety.dart';
 import 'chat_screen.dart';
 import 'people_screen.dart';
+import '../widgets/verified.dart';
+
+export '../referral.dart' show usernameInLink;
 
 /// Where Ping lives on the web.
-const _home = 'https://ping-chat.masea.com.ng/';
+const _home = pingAddress;
 
 /// The page of one person, such as ping-chat.masea.com.ng/@amina.
 String profileLink(String username) => '$_home@$username';
 
-/// Whose profile a link opens, or null. Older links end in ?add=amina.
-String? usernameInLink(Uri link) {
-  final last = link.pathSegments.where((s) => s.isNotEmpty).lastOrNull;
-  final name = last != null && last.startsWith('@')
-      ? last.substring(1)
-      : link.queryParameters['add'];
-  return name == null || name.isEmpty ? null : name.toLowerCase();
-}
+/// Starts making an account, and remembers who invited you.
+String inviteLink(String username) => '$_home?add=$username';
 
 Future<void> copyProfileLink(BuildContext context, String username) async {
   final messenger = ScaffoldMessenger.of(context);
@@ -401,12 +399,15 @@ class ProfileTop extends StatelessWidget {
         const SizedBox(height: 10),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: EmojiText(given ?? user.name,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                  fontSize: 26,
-                  fontWeight: FontWeight.w800,
-                  color: colors.text)),
+          child: VerifiedName(
+              userId: user.id,
+              size: 24,
+              child: EmojiText(given ?? user.name,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      color: colors.text))),
         ),
         if (user.username.isNotEmpty)
           Text(

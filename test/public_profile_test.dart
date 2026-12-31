@@ -37,6 +37,7 @@ void main() {
     expect(read(profileLink('amina')), 'amina');
     expect(read('https://ping.example/@Amina#/'), 'amina');
     expect(read('https://ping.example/?add=amina'), 'amina');
+    expect(read(inviteLink('amina')), 'amina');
     expect(read('https://ping.example/'), isNull);
     expect(read('https://ping.example/@'), isNull);
     expect(read('https://ping.example/?chat=c1'), isNull);
@@ -81,6 +82,14 @@ void main() {
     await tester.tap(find.text('I have an account'));
     await tester.pumpAndSettle();
     expect(find.text('Sign in to Ping'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('an invitation goes straight to making an account',
+      (tester) async {
+    await open(tester, signedIn: false, link: inviteLink('amina'));
+    expect(find.byType(PublicProfileScreen), findsNothing);
+    expect(find.byType(AuthScreen), findsOneWidget);
     await close(tester);
   });
 

@@ -18,6 +18,7 @@ class AppUser {
     this.note = '',
     this.noteAt,
     this.birthday = '',
+    this.isVerified = false,
   });
 
   final String id;
@@ -41,6 +42,9 @@ class AppUser {
   /// A few words that show above their photo for a day.
   final String note;
   final DateTime? noteAt;
+
+  /// Has the blue badge. Nobody can give it to themselves.
+  final bool isVerified;
 
   /// Month and day, such as "07-24", or nothing. Never the year.
   final String birthday;
@@ -84,6 +88,7 @@ class AppUser {
         note: note ?? this.note,
         noteAt: noteAt ?? this.noteAt,
         birthday: birthday ?? this.birthday,
+        isVerified: isVerified,
         hidesSeen: hidesSeen ?? this.hidesSeen,
         hidesFriends: hidesFriends ?? this.hidesFriends,
         isPublic: isPublic ?? this.isPublic,
@@ -560,8 +565,9 @@ String previewOf({
   if (poll != null) return '📊 ${poll.question}';
   if (text.isNotEmpty) return text;
   if (isOnce) return 'View once photo';
-  if (hasImage) return 'Photo';
+  // Your own stickers have a photo too.
   if (hasSticker) return 'Sticker';
+  if (hasImage) return 'Photo';
   if (hasGif) return 'GIF';
   return hasVoice ? 'Voice message' : '';
 }
@@ -599,7 +605,7 @@ class Message {
   final String text;
   final Uint8List? image;
 
-  /// The name of a sticker in stickers.dart.
+  /// The name of a sticker in stickers.dart, or how [image] becomes one.
   final String? sticker;
   final Gif? gif;
   final VoiceNote? voice;

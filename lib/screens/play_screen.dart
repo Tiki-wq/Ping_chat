@@ -11,11 +11,13 @@ import '../services/chat_service.dart';
 import '../theme.dart';
 import '../widgets/avatar.dart';
 import '../widgets/emoji_text.dart';
+import '../widgets/games/game_art.dart';
 import '../widgets/games/ludo_view.dart';
 import '../widgets/games/play_parts.dart';
 import '../widgets/games/quiz_view.dart';
 import '../widgets/games/talk_views.dart';
 import '../widgets/games/whot_view.dart';
+import '../widgets/games/words_view.dart';
 import '../widgets/menu.dart';
 import 'story_screens.dart';
 
@@ -264,7 +266,7 @@ class _PlayScreenState extends State<PlayScreen> {
         PlayKind.ludo => LudoView(table),
         PlayKind.trivia || PlayKind.song => QuizView(table),
         PlayKind.charades => CharadesView(table),
-        PlayKind.debate => DebateView(table),
+        PlayKind.words => WordsView(table),
       };
 
   Widget _lobby(AppColors colors, Match m) {
@@ -276,10 +278,16 @@ class _PlayScreenState extends State<PlayScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          EmojiText(_kind.emoji,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 64)),
-          const SizedBox(height: 8),
+          Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 10),
+              decoration: BoxDecoration(
+                  color: GameLook.of(context, _kind).ground,
+                  borderRadius: BorderRadius.circular(30)),
+              child: GameArt(_kind, width: 170),
+            ),
+          ),
+          const SizedBox(height: 16),
           Text(_kind.about,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 16.5, color: colors.text)),

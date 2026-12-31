@@ -33,6 +33,17 @@ String listTime(DateTime t, {DateTime? now}) {
   return day == 'Today' ? clock(t) : day;
 }
 
+/// "Just now", "5 min ago", "3 hours ago" or a day.
+String agoText(DateTime t, {DateTime? now}) {
+  final passed = (now ?? DateTime.now()).difference(t);
+  if (passed.inMinutes < 1) return 'Just now';
+  if (passed.inMinutes < 60) return '${passed.inMinutes} min ago';
+  if (passed.inHours < 24) {
+    return passed.inHours == 1 ? '1 hour ago' : '${passed.inHours} hours ago';
+  }
+  return dayLabel(t, now: now);
+}
+
 /// "Online" or "Last seen today at 14:05".
 String seenText(Presence presence) {
   if (presence.isOnline) return 'Online';

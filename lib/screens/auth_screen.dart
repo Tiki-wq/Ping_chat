@@ -5,6 +5,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../password_strength.dart';
+import '../referral.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
 import '../widgets/avatar.dart';
@@ -16,12 +17,13 @@ import '../widgets/photo_picker.dart';
 enum _NameState { unknown, checking, free, taken }
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key, required this.service, this.isNew = false});
+  const AuthScreen({super.key, required this.service, this.isNew});
 
   final ChatService service;
 
-  /// Starts with making an account instead of signing in.
-  final bool isNew;
+  /// Whether to start with making an account or signing in. Null decides by
+  /// itself: somebody with an invitation is new.
+  final bool? isNew;
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -33,7 +35,10 @@ class _AuthScreenState extends State<AuthScreen> {
   final _username = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
-  late bool _creating = widget.isNew;
+
+  /// Somebody with an invite link is most likely new here.
+  late bool _creating = widget.isNew ?? _inviter != null;
+  final String? _inviter = Referral.instance.by;
   bool _busy = false;
   String? _error;
   Uint8List? _photo;
@@ -283,7 +288,7 @@ class _AuthScreenState extends State<AuthScreen> {
           suffixIcon: suffix,
           filled: true,
           fillColor: colors.field,
-          border: OutlineInputBorder(
+          border: UnderlineInputBorder(
             borderRadius: BorderRadius.circular(14),
             borderSide: BorderSide.none,
           ),
@@ -328,6 +333,15 @@ class _AuthScreenState extends State<AuthScreen> {
                           textAlign: TextAlign.center,
                           style: TextStyle(color: colors.secondary),
                         ),
+                      ],
+                      if (_creating && _inviter != null) ...[
+                        const SizedBox(height: 8),
+                        Text('@$_inviter invited you',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                color: colors.tint)),
                       ],
                       const SizedBox(height: 28),
                       if (_creating) ...[

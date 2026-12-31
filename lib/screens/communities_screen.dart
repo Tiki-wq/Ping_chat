@@ -8,9 +8,11 @@ import '../services/community_service.dart';
 import '../theme.dart';
 import '../time_format.dart';
 import '../widgets/avatar.dart';
+import '../widgets/card_list.dart';
 import '../widgets/emoji_text.dart';
 import '../widgets/games/talk_views.dart' show SayBox;
 import '../widgets/menu.dart';
+import '../widgets/motion.dart';
 import '../widgets/person_tile.dart';
 import '../widgets/safety.dart';
 import 'profile_screen.dart';
@@ -226,7 +228,13 @@ class _CommunitiesScreenState extends State<CommunitiesScreen> {
                     child: CupertinoSearchTextField(
                       onChanged: (value) => setState(() => _query = value),
                       backgroundColor: colors.field,
-                      style: TextStyle(color: colors.text, fontSize: 17),
+                      borderRadius: BorderRadius.circular(23),
+                      padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
+                      prefixInsets: const EdgeInsets.only(left: 14),
+                      style: TextStyle(
+                          color: colors.text,
+                          fontSize: 17,
+                          fontFamily: appFont),
                     ),
                   ),
                   if (found.connectionState != ConnectionState.done)
@@ -269,7 +277,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
       _all.posts(widget.community.id);
   late final Stream<List<Community>> _mine = _all.mine();
   late final String _myId = widget.service.me!.id;
-  int? _size;
+
+  /// Who joined, once that has loaded.
+  List<String>? _members;
   bool _busy = false;
 
   @override
@@ -280,8 +290,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   Future<void> _count() async {
     try {
-      final size = await _all.size(widget.community.id);
-      if (mounted) setState(() => _size = size);
+      final members = await _all.members(widget.community.id);
+      if (mounted) setState(() => _members = members);
     } catch (_) {}
   }
 
@@ -362,16 +372,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   padding: const EdgeInsets.fromLTRB(20, 4, 16, 12),
                   child: Row(
                     children: [
-                      Expanded(
-                        child: Text(
-                            _size == null
-                                ? 'Open to everyone on Ping'
-                                : _size == 1
-                                    ? '1 member'
-                                    : '$_size members',
-                            style: TextStyle(
-                                fontSize: 15, color: colors.secondary)),
-                      ),
+                      Expanded(child: _memberButton(colors)),
+                      const SizedBox(width: 10),
                       if (mine.hasData)
                         PillButton(joined ? 'Joined' : 'Join',
                             quiet: joined,
@@ -395,6 +397,78 @@ class _CommunityScreenState extends State<CommunityScreen> {
               ],
             );
           },
+        ),
+      ),
+    );
+  }
+
+  /// Some faces and how many there are. Opens the whole list.
+  Widget _memberButton(AppColors colors) {
+    final members = _members;
+    if (members == null || members.isEmpty) {
+      return Text('Open to everyone on Ping',
+          style: TextStyle(fontSize: 15, color: colors.secondary));
+    }
+    final faces = members.take(4).toList();
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Pressable(
+        label: 'See the members',
+        onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(
+            builder: (_) => _MembersScreen(
+                service: widget.service,
+                community: widget.community,
+                members: members))),
+        child: SizedBox(
+          height: 44,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListenableBuilder(
+                listenable: People.instance,
+                builder: (context, _) => SizedBox(
+                  width: 32 + (faces.length - 1) * 21,
+                  height: 32,
+                  child: Stack(
+                    children: [
+                      for (final (i, id) in faces.indexed)
+                        Positioned(
+                          left: i * 21,
+                          child: Container(
+                            padding: const EdgeInsets.all(2),
+                            decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: colors.background),
+                            child: Avatar(
+                                name: id == _myId
+                                    ? widget.service.me!.name
+                                    : People.instance.find(id)?.name ?? '',
+                                size: 28,
+                                userId: id),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 9),
+              Flexible(
+                child: Text(
+                    members.length == 1
+                        ? '1 member'
+                        : '${members.length} members',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: colors.text)),
+              ),
+              const SizedBox(width: 4),
+              Icon(CupertinoIcons.chevron_right,
+                  size: 14, color: colors.secondary),
+            ],
+          ),
         ),
       ),
     );
@@ -471,4 +545,63 @@ class _CommunityScreenState extends State<CommunityScreen> {
           ),
         ),
       );
+}
+
+/// Everyone in a community, the newest first.
+class _MembersScreen extends StatelessWidget {
+  const _MembersScreen(
+      {required this.service, required this.community, required this.members});
+
+  final ChatService service;
+  final Community community;
+  final List<String> members;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: _bar(context, 'Members of ${community.name}'),
+      body: ListenableBuilder(
+        listenable: Listenable.merge([
+          service.blocked,
+          service.friends,
+          People.instance,
+        ]),
+        builder: (context, _) {
+          final shown = [
+            for (final id in members)
+              if (!service.blocked.value.containsKey(id)) id,
+          ];
+          return CardList(
+            count: shown.length,
+            bottom: 24 + MediaQuery.paddingOf(context).bottom,
+            builder: (context, i) => _member(context, shown[i]),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _member(BuildContext context, String id) {
+    final isMe = id == service.me?.id;
+    final user = isMe
+        ? service.me!
+        : People.instance.find(id) ?? AppUser(id: id, name: '…', username: '');
+    final username = user.username.isEmpty ? '' : '@${user.username}';
+    return PersonTile(
+      key: ValueKey(id),
+      id: id,
+      name: isMe ? 'You' : user.name,
+      detail: community.by == id
+          ? [username, 'Made this community']
+              .where((t) => t.isNotEmpty)
+              .join(' · ')
+          : username,
+      onTap: isMe ? null : () => openProfile(context, service, user),
+      trailing: [
+        if (!isMe && user.username.isNotEmpty)
+          FriendButton(service: service, user: user),
+        const SizedBox(width: 6),
+      ],
+    );
+  }
 }

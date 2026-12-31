@@ -390,7 +390,7 @@ class _ComposerState extends State<Composer> {
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(4, 6, 10, 8),
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -410,19 +410,27 @@ class _ComposerState extends State<Composer> {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 if (_voice == _Voice.off && widget.editing == null)
-                  IconButton(
-                    tooltip: 'Add something',
-                    onPressed: _attach,
-                    icon: Icon(CupertinoIcons.plus_circle_fill,
-                        color: colors.secondary),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 7),
+                    child: IconButton(
+                      tooltip: 'Add something',
+                      onPressed: _attach,
+                      style: IconButton.styleFrom(
+                        fixedSize: const Size.square(48),
+                        backgroundColor: colors.field,
+                      ),
+                      icon: Icon(CupertinoIcons.add,
+                          size: 24, color: colors.text),
+                    ),
                   ),
                 Expanded(
                   child: _voice != _Voice.off
                       ? _recordingBar(colors)
                       : Container(
+                          constraints: const BoxConstraints(minHeight: 48),
                           decoration: BoxDecoration(
                             color: colors.field,
-                            borderRadius: BorderRadius.circular(22),
+                            borderRadius: BorderRadius.circular(24),
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -443,7 +451,7 @@ class _ComposerState extends State<Composer> {
                                         behavior: HitTestBehavior.opaque,
                                         onTap: _sticker,
                                         child: SizedBox.square(
-                                          dimension: 44,
+                                          dimension: 48,
                                           child: Icon(CupertinoIcons.smiley,
                                               color: colors.secondary,
                                               size: 25),
@@ -467,12 +475,11 @@ class _ComposerState extends State<Composer> {
 
   Widget _micButton(AppColors colors) {
     final locked = _voice == _Voice.locked;
-    final active = _voice != _Voice.off;
     return Padding(
       // The key keeps this button alive while the rest of the row changes, so
       // it still notices when the finger lifts.
       key: const ValueKey('mic'),
-      padding: const EdgeInsets.only(left: 6),
+      padding: const EdgeInsets.only(left: 7),
       child: Semantics(
         button: true,
         label: locked ? 'Send voice message' : 'Record a voice message',
@@ -488,16 +495,16 @@ class _ComposerState extends State<Composer> {
             onPointerCancel: _micUp,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 140),
-              width: 44,
-              height: 44,
+              width: 48,
+              height: 48,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: active ? AppColors.accent : colors.field,
+                color: AppColors.accent,
               ),
               child: Icon(
                   locked ? CupertinoIcons.arrow_up : CupertinoIcons.mic_fill,
                   size: 22,
-                  color: active ? Colors.white : colors.secondary),
+                  color: Colors.white),
             ),
           ),
         ),
@@ -510,11 +517,11 @@ class _ComposerState extends State<Composer> {
     return ListenableBuilder(
       listenable: recorder,
       builder: (context, _) => Container(
-        height: 44,
+        height: 48,
         padding: const EdgeInsets.only(right: 14),
         decoration: BoxDecoration(
           color: colors.field,
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(24),
         ),
         child: Row(
           children: [
@@ -588,22 +595,22 @@ class _ComposerState extends State<Composer> {
         border: InputBorder.none,
         counterText: '',
         isDense: true,
-        contentPadding: const EdgeInsets.fromLTRB(16, 12, 6, 12),
+        contentPadding: const EdgeInsets.fromLTRB(18, 12, 6, 12),
       ),
     );
   }
 
   Widget _sendButton() {
     return Padding(
-      padding: const EdgeInsets.all(5),
+      padding: const EdgeInsets.all(6),
       child: Semantics(
         button: true,
         label: 'Send',
         child: GestureDetector(
           onTap: _send,
           child: Container(
-            width: 34,
-            height: 34,
+            width: 36,
+            height: 36,
             decoration: BoxDecoration(
               color: AppColors.accent,
               shape: BoxShape.circle,

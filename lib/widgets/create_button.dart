@@ -7,44 +7,7 @@ import '../screens/communities_screen.dart';
 import '../screens/new_chat_screen.dart';
 import '../screens/story_screens.dart';
 import '../services/chat_service.dart';
-import '../theme.dart';
 import 'menu.dart';
-import 'motion.dart';
-
-/// Floats above the feedback button. Opens everything you can start.
-class CreateButton extends StatelessWidget {
-  const CreateButton({super.key, required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: 'Create',
-      excludeSemantics: true,
-      onTap: onTap,
-      child: Pressable(
-        onTap: onTap,
-        child: Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            color: AppColors.accent,
-            shape: BoxShape.circle,
-            boxShadow: const [
-              BoxShadow(
-                  color: Color(0x40000000),
-                  blurRadius: 14,
-                  offset: Offset(0, 5)),
-            ],
-          ),
-          child: const Icon(CupertinoIcons.add, size: 25, color: Colors.white),
-        ),
-      ),
-    );
-  }
-}
 
 enum _New { story, note, chat, group, community }
 

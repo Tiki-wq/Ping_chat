@@ -23,8 +23,9 @@ import '../widgets/profile_pictures.dart';
 import '../widgets/settings_list.dart';
 import 'appearance_screen.dart';
 import 'edit_profile_screen.dart';
-import 'feedback_screen.dart';
+import 'admin_screen.dart';
 import 'hidden_chats_screen.dart';
+import 'invite_screen.dart';
 import 'people_screen.dart';
 import 'privacy_screen.dart';
 import 'profile_screen.dart';
@@ -67,7 +68,7 @@ class _MeScreenState extends State<MeScreen> {
   }
 
   Future<void> _openFeedback() async {
-    await _push(FeedbackScreen(service: widget.service));
+    await _push(AdminScreen(service: widget.service));
     await _countFeedback();
   }
 
@@ -152,7 +153,8 @@ class _MeScreenState extends State<MeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 144),
+        padding:
+            EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 76),
         children: [
           ProfileTop(
             user: _me,
@@ -309,6 +311,17 @@ class _MeScreenState extends State<MeScreen> {
               ),
             ],
           ),
+          SettingsGroup(
+            title: 'Friends',
+            rows: [
+              SettingsRow(
+                icon: CupertinoIcons.gift_fill,
+                color: const Color(0xFF2F6BFF),
+                label: 'Invite friends',
+                onTap: () => openInvite(context, widget.service),
+              ),
+            ],
+          ),
           SettingsGroup(title: 'Account', rows: [
             SettingsRow(
               icon: CupertinoIcons.lock_fill,
@@ -324,9 +337,9 @@ class _MeScreenState extends State<MeScreen> {
             ),
             if (_feedback != null)
               SettingsRow(
-                icon: CupertinoIcons.text_bubble_fill,
+                icon: CupertinoIcons.shield_fill,
                 color: const Color(0xFF2F6BFF),
-                label: 'Feedback',
+                label: 'Admin',
                 value: _feedback == 0 ? null : '$_feedback',
                 onTap: _openFeedback,
               ),

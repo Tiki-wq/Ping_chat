@@ -18,7 +18,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'word_tiles_explained': true});
     gamesAreOpen = true;
     // The list of one test must not reach the next.
     ChatLocks.instance.start(DemoChatService());
@@ -150,15 +150,16 @@ void main() {
     expect(find.text('Yusuf Danladi'), findsNothing);
 
     // Not through the search either.
+    await tap(tester, find.byTooltip('Search'));
     await tester.enterText(find.byType(CupertinoSearchTextField), 'Yusuf');
     await tester.pumpAndSettle();
     expect(find.text('Yusuf Danladi'), findsNothing);
-    await tester.enterText(find.byType(CupertinoSearchTextField), '');
+    await tap(tester, find.byTooltip('Close search'));
     await tester.pumpAndSettle();
 
     // Nothing on the first screen gives it away. It is in Me.
     expect(find.text('Hidden chats'), findsNothing);
-    await tap(tester, find.text('Me'));
+    await tap(tester, find.byIcon(CupertinoIcons.person_crop_circle));
     await showInMe(tester, 'Hidden chats');
     await tap(tester, find.text('Hidden chats'));
     await pin(tester, '9999');
@@ -221,7 +222,7 @@ void main() {
         'Naija trivia',
         'Guess the song',
         'Pidgin charades',
-        'Jollof debate',
+        'Word tiles',
       ]) {
         await tester.scrollUntilVisible(find.text(title).last, 120,
             scrollable: find.byType(Scrollable).last);
@@ -317,7 +318,7 @@ void main() {
 
   testWidgets('communities: join and write', (tester) async {
     await open(tester);
-    await tester.tap(find.text('Friends').last);
+    await tester.tap(find.byIcon(CupertinoIcons.person_2));
     await tester.pumpAndSettle();
     await tap(tester, find.text('Communities'));
     expect(find.text('Lagos'), findsWidgets);
@@ -342,7 +343,7 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
     await tap(tester, find.byTooltip('Back'));
-    await tester.tap(find.text('Me').last);
+    await tester.tap(find.byIcon(CupertinoIcons.person_crop_circle));
     await tester.pumpAndSettle();
     await showInMe(tester, 'Saved messages');
     await tap(tester, find.text('Saved messages'));

@@ -10,6 +10,8 @@ class Drafts extends ChangeNotifier {
 
   final Map<String, String> _texts = {};
 
+  bool get isEmpty => _texts.isEmpty;
+
   String of(String conversationId) => _texts[conversationId] ?? '';
 
   void save(String conversationId, String text) {

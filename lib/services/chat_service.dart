@@ -2,9 +2,11 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 
+import '../admin.dart';
 import '../feedback.dart';
 import '../hidden_chats.dart';
 import '../models.dart';
+import '../own_stickers.dart';
 import 'call_service.dart';
 import 'community_service.dart';
 import 'game_service.dart';
@@ -24,8 +26,9 @@ abstract class ChatService {
   /// True while there is no connection.
   ValueListenable<bool> get offline;
 
-  /// Reads one thing from the server, so DailyLimit can note why it fails.
-  Future<void> checkLimit();
+  /// True after opening the link from a "forgot password" email.
+  ValueListenable<bool> get needsPassword;
+  Future<void> changePassword(String password);
 
   /// The signed-in user, or null.
   AppUser? get me;
@@ -75,6 +78,18 @@ abstract class ChatService {
   Future<void> setFeedbackDone(FeedbackNote note, bool done);
   Future<void> deleteFeedback(FeedbackNote note);
 
+  // For the admin page. The server refuses everybody else.
+  Future<AdminView> adminView();
+
+  /// A hundred people at most, after the first [skip].
+  Future<List<AdminPerson>> adminEveryone(String search, int skip);
+
+  /// One of the numbers of [AdminPeople.activity] for each of the last seven
+  /// days, today last.
+  Future<List<int>> adminWeek(String what);
+  Future<void> setVerified(String userId, bool value);
+  Future<void> setReportDone(String id, bool done);
+
   // Friends.
 
   ValueListenable<Friends> get friends;
@@ -116,6 +131,9 @@ abstract class ChatService {
   /// People you may know: friends of friends first, then people from your
   /// groups and chats, then others on Ping.
   Future<List<Suggestion>> quickAdd(List<Conversation> mine);
+
+  /// People who made their account with your link, the newest first.
+  Future<List<String>> referrals();
 
   /// Your latest calls, newest first.
   Stream<List<PastCall>> pastCalls();
@@ -251,6 +269,14 @@ abstract class ChatService {
   Future<Uint8List?> loadStoryPhoto(Story story);
   Future<void> deleteStory(Story story);
   Future<void> markStorySeen(Story story);
+
+  /// The ids of the stories you watched lately, on any device.
+  Future<List<String>> seenStories();
+
+  /// The stickers you made or kept, the newest first.
+  Future<List<OwnSticker>> loadStickers();
+  Future<void> saveSticker(OwnSticker sticker);
+  Future<void> deleteSticker(String id);
 
   /// Names of the people who saw your story.
   Future<List<String>> storyViewers(Story story);

@@ -9,6 +9,7 @@ import 'avatar.dart';
 import 'emoji_text.dart';
 import 'menu.dart';
 import 'motion.dart';
+import 'verified.dart';
 
 /// One person in a list, with room for buttons on the right.
 class PersonTile extends StatelessWidget {
@@ -34,7 +35,7 @@ class PersonTile extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 9, 12, 9),
+        padding: const EdgeInsets.fromLTRB(14, 9, 10, 9),
         child: Row(
           children: [
             Avatar(name: name, size: 50, userId: id),
@@ -43,13 +44,16 @@ class PersonTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  EmojiText(name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
-                          color: colors.text)),
+                  VerifiedName(
+                      userId: id,
+                      size: 17,
+                      child: EmojiText(name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600,
+                              color: colors.text))),
                   const SizedBox(height: 1),
                   EmojiText(detail,
                       maxLines: 2,
@@ -88,7 +92,7 @@ class PillButton extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 38),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
-          color: quiet ? colors.field : AppColors.accent,
+          color: quiet ? colors.soft : AppColors.accent,
           borderRadius: BorderRadius.circular(19),
         ),
         child: Row(

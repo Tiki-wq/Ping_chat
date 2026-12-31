@@ -162,8 +162,9 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
           heading('Online and last seen'),
           _switch(colors, 'Share when I’m online', _shares, _setShares),
           note(
-              'Only friends and people you have messaged can see it. If you turn this '
-              'off, you won’t see when others are online either.'),
+              'Friends and people you have messaged can see it, and so can the '
+              'admin of Ping. If you turn this off, you won’t see when others '
+              'are online either.'),
           heading('Friends'),
           _switch(colors, 'Let friends see my friends', _showsFriends,
               _setShowsFriends),
@@ -348,7 +349,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
                 labelText: 'Your password',
                 filled: true,
                 fillColor: colors.field,
-                border: OutlineInputBorder(
+                border: UnderlineInputBorder(
                     borderRadius: BorderRadius.circular(14),
                     borderSide: BorderSide.none),
               ),

@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 import '../../games/match.dart';
 import '../../games/quiz.dart';
 import '../../games_open.dart';
-import '../../theme.dart';
 import '../emoji_text.dart';
 import '../motion.dart';
+import 'game_art.dart';
 
 /// A game inside a chat. It follows the game, so it always says how it stands.
 class PlayCard extends StatefulWidget {
@@ -66,71 +66,65 @@ class _PlayCardState extends State<PlayCard> {
         done ? 'See the scores' : 'Play'
       );
     }
-    if (m.kind == PlayKind.debate) return (m.state['topic'] as String, 'Open');
     if (m.turn == widget.myId) return ('It’s your turn', 'Play');
     return ('${widget.nameOf(m.turn)}’s turn', isIn ? 'Open' : 'Watch');
   }
 
+  /// [isCall] when it waits for you.
+  Widget _pieces(GameLook look, String text, String action,
+      {required bool isCall}) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      width: 236,
+      margin: const EdgeInsets.symmetric(horizontal: 6),
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+      decoration: BoxDecoration(
+          color: look.ground, borderRadius: BorderRadius.circular(26)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(child: GameArt(widget.play.kind)),
+          Text(widget.play.kind.title,
+              style: TextStyle(
+                  fontSize: 19, fontWeight: FontWeight.w800, color: look.ink)),
+          const SizedBox(height: 2),
+          EmojiText(text,
+              style: TextStyle(fontSize: 15, height: 1.3, color: look.ink)),
+          const SizedBox(height: 12),
+          Pressable(
+            onTap: gamesAreOpen ? widget.onOpen : null,
+            child: Container(
+              height: 44,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                  color: isCall
+                      ? look.button
+                      : isDark
+                          ? Colors.white.withValues(alpha: 0.14)
+                          : Colors.white,
+                  borderRadius: BorderRadius.circular(15)),
+              child: Text(action,
+                  style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: isCall ? Colors.white : look.ink)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
     return StreamBuilder<Match?>(
       stream: _stream,
       builder: (context, snapshot) {
-        final (text, action) = _words(snapshot.data);
-        final isMyTurn = snapshot.data?.turn == widget.myId;
-        return Container(
-          width: 236,
-          margin: const EdgeInsets.symmetric(horizontal: 6),
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-          decoration: BoxDecoration(
-            color: colors.field,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-                color: isMyTurn ? AppColors.accent : colors.divider,
-                width: isMyTurn ? 2 : 1),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  EmojiText(widget.play.kind.emoji,
-                      style: const TextStyle(fontSize: 28)),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(widget.play.kind.title,
-                        style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                            color: colors.text)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 7),
-              EmojiText(text,
-                  style: TextStyle(
-                      fontSize: 15, height: 1.3, color: colors.secondary)),
-              const SizedBox(height: 12),
-              Pressable(
-                onTap: gamesAreOpen ? widget.onOpen : null,
-                child: Container(
-                  height: 42,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                      color: gamesAreOpen ? AppColors.accent : colors.divider,
-                      borderRadius: BorderRadius.circular(14)),
-                  child: Text(action,
-                      style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          color:
-                              gamesAreOpen ? Colors.white : colors.secondary)),
-                ),
-              ),
-            ],
-          ),
-        );
+        final m = snapshot.data;
+        final (text, action) = _words(m);
+        return _pieces(GameLook.of(context, widget.play.kind), text, action,
+            isCall:
+                m?.turn == widget.myId || action == 'Join' || action == 'Play');
       },
     );
   }

@@ -129,9 +129,9 @@ class _QuizViewState extends State<QuizView> {
       constraints: const BoxConstraints(minHeight: 54),
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
       decoration: BoxDecoration(
-        color: color ?? colors.background,
+        color: color ?? colors.field,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: color ?? colors.divider, width: 1.5),
+        border: Border.all(color: color ?? colors.field, width: 1.5),
       ),
       child: Row(
         children: [

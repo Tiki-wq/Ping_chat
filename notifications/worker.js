@@ -127,8 +127,57 @@ async function keyOf(kid, env) {
   return googleKeys.byId[kid];
 }
 
+let supabaseKeys = null;
+
+async function supabaseKeyOf(kid, env) {
+  if (!supabaseKeys || supabaseKeys.until < Date.now() || !supabaseKeys.byId[kid]) {
+    const answer = await fetch(`${env.SUPABASE_URL}/auth/v1/.well-known/jwks.json`);
+    const { keys } = await answer.json();
+    supabaseKeys = {
+      until: Date.now() + 600e3,
+      byId: Object.fromEntries(keys.map((k) => [k.kid, k])),
+    };
+  }
+  return supabaseKeys.byId[kid];
+}
+
+const isFromSupabase = (token, env) => {
+  try {
+    const claims = JSON.parse(new TextDecoder().decode(fromB64(token.split('.')[1])));
+    return !!env.SUPABASE_URL && claims.iss === `${env.SUPABASE_URL}/auth/v1`;
+  } catch {
+    return false;
+  }
+};
+
+/** Checks the sign-in of Supabase. Returns the id that Ping uses. */
+async function whoIsSupabase(token, env) {
+  try {
+    const [head, body, signature] = token.split('.');
+    const read = (part) => JSON.parse(new TextDecoder().decode(fromB64(part)));
+    const { alg, kid } = read(head);
+    const claims = read(body);
+    const jwk = alg === 'ES256' && await supabaseKeyOf(kid, env);
+    if (!jwk || claims.role !== 'authenticated' || !claims.sub ||
+        !(claims.exp > Date.now() / 1000)) {
+      throw 0;
+    }
+    const key = await crypto.subtle.importKey('jwk',
+      { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y },
+      { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    const ok = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key,
+      fromB64(signature), new TextEncoder().encode(`${head}.${body}`));
+    if (!ok) throw 0;
+    // People from before the move keep the id they had.
+    return claims.app_metadata?.uid ?? claims.sub;
+  } catch {
+    throw new Refused(401, 'Sign in again.');
+  }
+}
+
 /** Checks the sign-in of Firebase. Returns the user id. */
 async function whoIs(token, env) {
+  if (isFromSupabase(token, env)) return whoIsSupabase(token, env);
   try {
     const [head, body, signature] = token.split('.');
     const read = (part) => JSON.parse(new TextDecoder().decode(fromB64(part)));
@@ -166,12 +215,33 @@ const fields = (map) =>
 
 /** Reads as the sender, so the rules of Firebase decide what they may see. */
 async function read(path, token, env, only = []) {
+  if (isFromSupabase(token, env)) {
+    const answer = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/db_peek`, {
+      method: 'POST',
+      headers: {
+        apikey: env.SUPABASE_KEY,
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ path, fields: [...new Set(only.map((f) => f.split('.')[0]))] }),
+    });
+    if (!answer.ok) throw new Refused(403, 'Refused.');
+    return simple(await answer.json());
+  }
   const url = new URL(`${env.FIRESTORE ?? 'https://firestore.googleapis.com'}/v1/projects/` +
     `${env.PROJECT}/databases/(default)/documents/${path}`);
   for (const field of only) url.searchParams.append('mask.fieldPaths', field);
   const answer = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
   if (!answer.ok) throw new Refused(403, 'Firebase refused.');
   return fields(await answer.json());
+}
+
+/** The same for Supabase, where only times are special. */
+function simple(value) {
+  if (Array.isArray(value)) return value.map(simple);
+  if (value === null || typeof value !== 'object') return value;
+  if ('$t' in value) return value.$t / 1000;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, simple(v)]));
 }
 
 const isId = (value) => typeof value === 'string' && /^[\w-]{1,200}$/.test(value);
@@ -182,7 +252,7 @@ const PLAYS = {
   trivia: '🇳🇬 Naija trivia',
   song: '🎧 Guess the song',
   charades: '🎭 Pidgin charades',
-  debate: '🍛 Jollof debate',
+  words: '🔤 Word tiles',
 };
 
 function describe(m) {
