@@ -106,7 +106,11 @@ class _SearchScreenState extends State<SearchScreen> {
             placeholder: 'Search this chat',
             onChanged: (value) => setState(() => _query = value),
             backgroundColor: colors.field,
-            style: TextStyle(color: colors.text, fontSize: 17),
+            borderRadius: BorderRadius.circular(23),
+            padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
+            prefixInsets: const EdgeInsets.only(left: 14),
+            style: TextStyle(
+                color: colors.text, fontSize: 17, fontFamily: appFont),
           ),
         ),
       ),

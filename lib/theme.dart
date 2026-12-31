@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 /// A colour for buttons, links and your own bubbles. White text is readable on
@@ -29,6 +30,7 @@ class AppColors {
   const AppColors({
     required this.background,
     required this.field,
+    required this.soft,
     required this.incoming,
     required this.text,
     required this.secondary,
@@ -49,24 +51,31 @@ class AppColors {
   static const Color danger = Color(0xFFE5383B);
 
   final Color background;
+
+  /// Cards, inputs and everything else that lies on the page.
   final Color field;
+
+  /// Quiet buttons. They stand out on the page and on a card.
+  final Color soft;
   final Color incoming;
   final Color text;
   final Color secondary;
   final Color divider;
 
   static const AppColors light = AppColors(
-    background: Color(0xFFFFFFFF),
-    field: Color(0xFFF0F1F5),
-    incoming: Color(0xFFE8E9EE),
+    background: Color(0xFFF3F5FA),
+    field: Color(0xFFFFFFFF),
+    soft: Color(0xFFE4E9F4),
+    incoming: Color(0xFFFFFFFF),
     text: Color(0xFF111318),
-    secondary: Color(0xFF6E7280),
+    secondary: Color(0xFF5F6575),
     divider: Color(0xFFE2E4EA),
   );
 
   static const AppColors dark = AppColors(
     background: Color(0xFF000000),
     field: Color(0xFF1B1C21),
+    soft: Color(0xFF2E3038),
     incoming: Color(0xFF27282E),
     text: Color(0xFFF4F5F8),
     secondary: Color(0xFF9A9EAB),
@@ -76,6 +85,7 @@ class AppColors {
   static const AppColors dimmed = AppColors(
     background: Color(0xFF15202B),
     field: Color(0xFF1F2D3A),
+    soft: Color(0xFF314253),
     incoming: Color(0xFF2A3947),
     text: Color(0xFFF4F5F8),
     secondary: Color(0xFF9DACBA),
@@ -90,11 +100,36 @@ class AppColors {
       Theme.of(context).brightness == Brightness.dark ? _night : light;
 }
 
+const appFont = 'Figtree';
+
+/// The big name at the top of a tab.
+TextStyle pageTitle(AppColors colors) => TextStyle(
+    fontSize: 35,
+    fontWeight: FontWeight.w800,
+    letterSpacing: -0.8,
+    color: colors.text);
+
 ThemeData buildTheme(Brightness brightness) {
   final colors =
       brightness == Brightness.dark ? AppColors._night : AppColors.light;
   return ThemeData(
     brightness: brightness,
+    fontFamily: appFont,
+    cupertinoOverrideTheme: CupertinoThemeData(
+      brightness: brightness,
+      primaryColor: AppColors.accent,
+      textTheme: CupertinoTextThemeData(
+        textStyle:
+            TextStyle(fontFamily: appFont, fontSize: 17, color: colors.text),
+        actionTextStyle: TextStyle(
+            fontFamily: appFont, fontSize: 17, color: AppColors.accent),
+      ),
+    ),
+    textTheme: const TextTheme(
+      bodyLarge: TextStyle(letterSpacing: 0),
+      bodyMedium: TextStyle(letterSpacing: 0),
+      labelLarge: TextStyle(letterSpacing: 0),
+    ),
     colorScheme: ColorScheme.fromSeed(
       seedColor: AppColors.accent,
       brightness: brightness,

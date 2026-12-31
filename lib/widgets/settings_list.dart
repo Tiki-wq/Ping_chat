@@ -31,7 +31,7 @@ class SettingsGroup extends StatelessWidget {
             ),
           Material(
             color: colors.field,
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(26),
             clipBehavior: Clip.antiAlias,
             child: Column(
               children: [

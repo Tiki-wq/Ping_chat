@@ -175,7 +175,8 @@ class _GifSearchState extends State<GifSearch> {
             placeholder: 'Search GIPHY',
             onChanged: _typed,
             backgroundColor: colors.field,
-            style: TextStyle(color: colors.text, fontSize: 17),
+            style: TextStyle(
+                color: colors.text, fontSize: 17, fontFamily: appFont),
           ),
         ),
         const SizedBox(height: 8),

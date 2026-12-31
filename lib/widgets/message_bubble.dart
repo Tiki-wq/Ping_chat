@@ -1,4 +1,3 @@
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/cupertino.dart';
@@ -257,11 +256,10 @@ class MessageBubble extends StatelessWidget {
           showTail: showTail,
           theme: theme,
           color: colors.incoming,
-          isDark: colors.isDark,
         ),
         child: Padding(
           padding:
-              EdgeInsets.fromLTRB(isMine ? 14 : 20, 9, isMine ? 20 : 14, 10),
+              EdgeInsets.fromLTRB(isMine ? 16 : 22, 10, isMine ? 22 : 16, 11),
           child: child,
         ),
       );
@@ -412,80 +410,39 @@ class _WhenWantedState extends State<_WhenWanted> {
         );
 }
 
-/// Draws the rounded bubble with its curved tail. It is always drawn as a
-/// right-hand bubble, then mirrored for incoming messages.
+/// Draws the rounded bubble. The last one of a run gets a sharp corner.
 class _BubblePainter extends CustomPainter {
   const _BubblePainter({
     required this.isMine,
     required this.showTail,
     required this.theme,
     required this.color,
-    required this.isDark,
   });
 
   final bool isMine;
   final bool showTail;
   final ChatTheme theme;
   final Color color;
-  final bool isDark;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint();
-    if (isMine) {
-      paint.shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [theme.top, theme.bottom],
-      ).createShader(Offset.zero & size);
-    } else {
-      paint.color = color;
-      canvas.translate(size.width, 0);
-      canvas.scale(-1, 1);
-    }
-
-    final right = size.width - 6;
-    final h = size.height;
+    const round = Radius.circular(21);
+    final corner = showTail ? const Radius.circular(6) : round;
+    // The same width as before, so photos and bubbles stay in line.
+    final left = isMine ? 0.0 : 6.0;
     canvas.drawRRect(
-      RRect.fromLTRBR(0, 0, right, h, const Radius.circular(19)),
-      paint,
-    );
-    if (showTail) {
-      canvas.drawPath(
-        Path()
-          ..moveTo(right, h - 18)
-          ..quadraticBezierTo(right, h - 4, size.width, h)
-          ..quadraticBezierTo(right - 6, h + 1, right - 14, h - 5)
-          ..close(),
-        paint,
-      );
-    }
-    _drawGloss(canvas, right, h);
-  }
-
-  /// A soft light along the top and a thin bright edge, like glass.
-  void _drawGloss(Canvas canvas, double right, double h) {
-    final strength = isMine ? 88 : (isDark ? 46 : 210);
-    final shine = Rect.fromLTRB(4, 2.5, right - 4, 2.5 + min(h * 0.5, 24));
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(shine, const Radius.circular(16)),
+      RRect.fromLTRBAndCorners(
+        left,
+        0,
+        left + size.width - 6,
+        size.height,
+        topLeft: round,
+        topRight: round,
+        bottomLeft: isMine ? round : corner,
+        bottomRight: isMine ? corner : round,
+      ),
       Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.white.withAlpha(strength),
-            Colors.white.withAlpha(strength ~/ 10),
-          ],
-        ).createShader(shine),
-    );
-    canvas.drawRRect(
-      RRect.fromLTRBR(
-          0.6, 0.6, right - 0.6, h - 0.6, const Radius.circular(18.4)),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2
-        ..color = Colors.white.withAlpha(isMine ? 60 : (isDark ? 26 : 150)),
+        ..color = isMine ? Color.lerp(theme.top, theme.bottom, 0.65)! : color,
     );
   }
 

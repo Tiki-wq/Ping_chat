@@ -348,7 +348,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
                 labelText: 'Your password',
                 filled: true,
                 fillColor: colors.field,
-                border: OutlineInputBorder(
+                border: UnderlineInputBorder(
                     borderRadius: BorderRadius.circular(14),
                     borderSide: BorderSide.none),
               ),

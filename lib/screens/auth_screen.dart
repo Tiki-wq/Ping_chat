@@ -280,7 +280,7 @@ class _AuthScreenState extends State<AuthScreen> {
           suffixIcon: suffix,
           filled: true,
           fillColor: colors.field,
-          border: OutlineInputBorder(
+          border: UnderlineInputBorder(
             borderRadius: BorderRadius.circular(14),
             borderSide: BorderSide.none,
           ),

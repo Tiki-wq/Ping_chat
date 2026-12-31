@@ -439,7 +439,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
         Container(
           decoration: BoxDecoration(
             color: colors.field,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(24),
           ),
           child: Column(
             children: [
@@ -505,7 +505,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
   Widget _box(AppColors colors, List<Widget> rows) => Container(
         decoration: BoxDecoration(
           color: colors.field,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(24),
         ),
         child: Column(children: rows),
       );

@@ -131,7 +131,8 @@ class _MeScreenState extends State<MeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 144),
+        padding:
+            EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 76),
         children: [
           ProfileTop(
             user: _me,

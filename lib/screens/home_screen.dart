@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
@@ -102,7 +100,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final colors = AppColors.of(context);
     final myId = widget.service.me?.id;
     final screens = [
-      ChatsScreen(service: widget.service, chats: _chats),
+      ChatsScreen(service: widget.service, chats: _chats, onCreate: _create),
       FriendsScreen(service: widget.service, chats: _chats),
       CallsScreen(service: widget.service),
       MeScreen(service: widget.service),
@@ -140,20 +138,16 @@ class _HomeScreenState extends State<HomeScreen> {
       children: [
         NotificationListener<UserScrollNotification>(
             onNotification: _scrolled, child: pages),
-        Positioned(
-          right: 16,
-          bottom: 14,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              CreateButton(onTap: _create),
-              const SizedBox(height: 12),
-              FeedbackButton(
-                isSmall: _smallButton,
-                onTap: () => giveFeedback(
-                    context, widget.service, _NavBar._tabs[_tab].$1),
-              ),
-            ],
+        Builder(
+          // Above the bar, which floats over the page.
+          builder: (context) => Positioned(
+            right: 16,
+            bottom: 14 + MediaQuery.paddingOf(context).bottom,
+            child: FeedbackButton(
+              isSmall: _smallButton,
+              onTap: () =>
+                  giveFeedback(context, widget.service, _NavBar._tabs[_tab].$1),
+            ),
           ),
         ),
       ],
@@ -180,7 +174,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Row(children: [bar, Expanded(child: body)]),
       );
     }
-    return Scaffold(body: body, bottomNavigationBar: bar);
+    return Scaffold(extendBody: true, body: body, bottomNavigationBar: bar);
   }
 }
 
@@ -217,57 +211,127 @@ class _NavBar extends StatelessWidget {
     final colors = AppColors.of(context);
     final items = [
       for (final (i, (label, icon, filled)) in _tabs.indexed)
-        _item(
-            context,
-            colors,
-            i,
-            label,
-            i == tab ? filled : icon,
-            i == 0
-                ? unread
-                : i == 1
-                    ? requests
-                    : 0),
+        _item(context, colors, i, label, i == tab ? filled : icon, _badge(i)),
     ];
-    final line = BorderSide(color: colors.divider, width: 0.6);
+    if (!isSide) {
+      return SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+        child: Container(
+          height: 66,
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: colors.isDark ? colors.incoming : colors.text,
+            borderRadius: BorderRadius.circular(33),
+            boxShadow: const [
+              BoxShadow(
+                  color: Color(0x3D111318),
+                  blurRadius: 28,
+                  offset: Offset(0, 10)),
+            ],
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            // Gets smaller as a whole on the narrowest phones.
+            child: LayoutBuilder(builder: (context, space) {
+              final narrow = space.maxWidth < 330;
+              return FittedBox(
+                child: SizedBox(
+                  width: narrow ? 304 : space.maxWidth,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      for (final (i, (label, icon, filled)) in _tabs.indexed)
+                        _pill(context, i, label, i == tab ? filled : icon,
+                            _badge(i),
+                            narrow: narrow),
+                    ],
+                  ),
+                ),
+              );
+            }),
+          ),
+        ),
+      );
+    }
     return Material(
-      type: MaterialType.transparency,
-      child: ClipRect(
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: Container(
-            decoration: BoxDecoration(
-              color: colors.background.withAlpha(225),
-              border: isSide ? Border(right: line) : Border(top: line),
-            ),
-            child: SafeArea(
-              top: isSide,
-              right: false,
-              child: isSide
-                  ? SizedBox(
-                      width: 92,
-                      child: Column(
-                        children: [
-                          const SizedBox(height: 18),
-                          Image.asset('assets/logo.png',
-                              width: 40,
-                              height: 40,
-                              excludeFromSemantics: true),
-                          const SizedBox(height: 22),
-                          for (final item in items)
-                            SizedBox(height: 74, child: item),
-                        ],
-                      ),
-                    )
-                  : SizedBox(
-                      height: 66,
-                      child: Row(
-                        children: [
-                          for (final item in items) Expanded(child: item)
-                        ],
-                      ),
-                    ),
-            ),
+      color: colors.field,
+      child: SafeArea(
+        right: false,
+        child: SizedBox(
+          width: 92,
+          child: Column(
+            children: [
+              const SizedBox(height: 18),
+              Image.asset('assets/logo.png',
+                  width: 40, height: 40, excludeFromSemantics: true),
+              const SizedBox(height: 22),
+              for (final item in items) SizedBox(height: 74, child: item),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  int _badge(int i) => switch (i) { 0 => unread, 1 => requests, _ => 0 };
+
+  /// One tab of the floating bar. Only the open one shows its name.
+  Widget _pill(
+      BuildContext context, int i, String label, IconData icon, int badge,
+      {required bool narrow}) {
+    final selected = i == tab;
+    final still = MediaQuery.disableAnimationsOf(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: badge > 0 ? '$label, $badge new' : label,
+      excludeSemantics: true,
+      onTap: () => onTab(i),
+      child: InkWell(
+        onTap: () => onTab(i),
+        borderRadius: BorderRadius.circular(25),
+        child: AnimatedContainer(
+          duration: Duration(milliseconds: still ? 0 : 220),
+          curve: Curves.easeOut,
+          height: 50,
+          constraints: BoxConstraints(minWidth: narrow ? 54 : 62),
+          padding: EdgeInsets.symmetric(horizontal: narrow ? 14 : 18),
+          decoration: BoxDecoration(
+            color: selected ? AppColors.accent : Colors.transparent,
+            borderRadius: BorderRadius.circular(25),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Badge(
+                isLabelVisible: badge > 0 && !selected,
+                backgroundColor: AppColors.danger,
+                textColor: Colors.white,
+                label: Text(badge > 99 ? '99+' : '$badge'),
+                child: Icon(icon,
+                    size: 24,
+                    color: selected ? Colors.white : const Color(0xFFC3C8D6)),
+              ),
+              AnimatedSize(
+                duration: Duration(milliseconds: still ? 1 : 220),
+                curve: Curves.easeOut,
+                child: selected
+                    ? Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: Text(label,
+                            maxLines: 1,
+                            // The bar can't grow, so very large text stops here.
+                            textScaler: MediaQuery.textScalerOf(context)
+                                .clamp(maxScaleFactor: 1.15),
+                            style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white)),
+                      )
+                    : const SizedBox(height: 20),
+              ),
+            ],
           ),
         ),
       ),

@@ -9,6 +9,7 @@ import '../people.dart';
 import '../services/chat_service.dart';
 import '../theme.dart';
 import '../time_format.dart';
+import '../widgets/card_list.dart';
 import '../widgets/menu.dart';
 import '../widgets/motion.dart';
 import '../widgets/person_tile.dart';
@@ -74,11 +75,7 @@ class _CallsScreenState extends State<CallsScreen> {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text('Calls',
-                        style: TextStyle(
-                            fontSize: 34,
-                            fontWeight: FontWeight.w800,
-                            color: colors.text)),
+                    child: Text('Calls', style: pageTitle(colors)),
                   ),
                   PillButton(_onlyMissed ? 'Show all' : 'Missed',
                       quiet: !_onlyMissed,
@@ -121,10 +118,10 @@ class _CallsScreenState extends State<CallsScreen> {
                   return ListenableBuilder(
                     listenable:
                         Listenable.merge([People.instance, Nicknames.instance]),
-                    builder: (context, _) => ListView.builder(
-                      padding: const EdgeInsets.only(bottom: 144),
-                      itemCount: calls.length,
-                      itemBuilder: (_, i) => _tile(colors, calls[i], i),
+                    builder: (context, _) => CardList(
+                      bottom: MediaQuery.paddingOf(context).bottom + 76,
+                      count: calls.length,
+                      builder: (_, i) => _tile(colors, calls[i], i),
                     ),
                   );
                 },
