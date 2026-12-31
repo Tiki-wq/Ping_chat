@@ -6,6 +6,7 @@ import '../admin.dart';
 import '../feedback.dart';
 import '../hidden_chats.dart';
 import '../models.dart';
+import '../own_stickers.dart';
 import 'call_service.dart';
 import 'community_service.dart';
 import 'game_service.dart';
@@ -250,6 +251,11 @@ abstract class ChatService {
 
   /// The ids of the stories you watched lately, on any device.
   Future<List<String>> seenStories();
+
+  /// The stickers you made or kept, the newest first.
+  Future<List<OwnSticker>> loadStickers();
+  Future<void> saveSticker(OwnSticker sticker);
+  Future<void> deleteSticker(String id);
 
   /// Names of the people who saw your story.
   Future<List<String>> storyViewers(Story story);

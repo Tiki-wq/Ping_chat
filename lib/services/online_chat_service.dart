@@ -11,6 +11,7 @@ import '../hidden_chats.dart';
 import '../games/match.dart';
 import '../models.dart';
 import '../nicknames.dart';
+import '../own_stickers.dart';
 import '../people.dart';
 import '../referral.dart';
 import '../truth_or_dare.dart';
@@ -165,6 +166,7 @@ class OnlineChatService implements ChatService {
   void _startPeople() {
     People.instance.start(loadUser, loadGroupPhoto);
     Wallpapers.instance.start(this);
+    OwnStickers.instance.start(this);
     _chatList.clear();
     _openMessages.clear();
     _blocksSub?.cancel();
@@ -223,6 +225,33 @@ class OnlineChatService implements ChatService {
       _private.doc('names').set(
           {userId: name.isEmpty ? FieldValue.delete() : name},
           SetOptions(merge: true));
+
+  @override
+  Future<List<OwnSticker>> loadStickers() async {
+    final found = await _private.where('isSticker', isEqualTo: true).get();
+    final all = <OwnSticker>[
+      for (final doc in found.docs)
+        if ((StickerLook.parse('${doc.data()['look']}'), doc.data()['bytes'])
+            case (final look?, final Blob photo))
+          OwnSticker(
+              id: doc.id.replaceFirst('sticker_', ''),
+              look: look,
+              photo: photo.bytes),
+    ];
+    // The id is the time it was made.
+    return all..sort((a, b) => b.id.compareTo(a.id));
+  }
+
+  @override
+  Future<void> saveSticker(OwnSticker sticker) =>
+      _private.doc('sticker_${sticker.id}').set({
+        'isSticker': true,
+        'look': sticker.look.encode(),
+        'bytes': Blob(sticker.photo),
+      });
+
+  @override
+  Future<void> deleteSticker(String id) => _private.doc('sticker_$id').delete();
 
   @override
   Future<Uint8List?> loadWallpaper(String conversationId) async {

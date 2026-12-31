@@ -7,8 +7,12 @@ import 'package:http/http.dart' as http;
 
 import '../gif_config.dart';
 import '../models.dart';
+import '../own_stickers.dart';
+import '../screens/sticker_screen.dart';
 import '../stickers.dart';
 import '../theme.dart';
+import 'menu.dart';
+import 'own_sticker.dart';
 import 'pidgin_sticker.dart';
 
 /// Lets you pick a sticker or a GIF. Returns null if you close it.
@@ -55,6 +59,13 @@ class _StickerSheet extends StatefulWidget {
 
 class _StickerSheetState extends State<_StickerSheet> {
   bool _gifs = false;
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    OwnStickers.instance.load();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -92,21 +103,121 @@ class _StickerSheetState extends State<_StickerSheet> {
     );
   }
 
-  Widget _stickers() => GridView.extent(
-        maxCrossAxisExtent: 124,
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
-        mainAxisSpacing: 6,
-        crossAxisSpacing: 6,
-        children: [
-          for (final id in [...stickers.keys, ...pidginStickers.keys])
-            InkWell(
-              borderRadius: BorderRadius.circular(18),
-              onTap: () => Navigator.pop(context, Draft(sticker: id)),
-              child: Padding(
-                  padding: const EdgeInsets.all(4), child: StickerImage(id)),
-            ),
-        ],
+  Widget _stickers() => ListenableBuilder(
+        listenable: OwnStickers.instance,
+        builder: (context, _) {
+          final colors = AppColors.of(context);
+          final q = _query.trim().toLowerCase();
+          final mine = [
+            for (final s in OwnStickers.instance.all ?? const <OwnSticker>[])
+              if (s.look.words.toLowerCase().contains(q)) s,
+          ];
+          final ours = [
+            for (final MapEntry(:key, :value) in stickers.entries)
+              if (value.toLowerCase().contains(q) || key.contains(q)) key,
+            for (final MapEntry(:key, :value) in pidginStickers.entries)
+              if (value.$1.toLowerCase().contains(q)) key,
+          ];
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                child: CupertinoSearchTextField(
+                  placeholder: 'Search stickers',
+                  onChanged: (text) => setState(() => _query = text),
+                  backgroundColor: colors.field,
+                  borderRadius: BorderRadius.circular(20),
+                  prefixInsets: const EdgeInsets.only(left: 12),
+                  style: TextStyle(
+                      color: colors.text, fontSize: 17, fontFamily: appFont),
+                ),
+              ),
+              Expanded(
+                child: q.isNotEmpty && mine.isEmpty && ours.isEmpty
+                    ? Center(
+                        child: Text('No stickers with that word.',
+                            style: TextStyle(
+                                fontSize: 16, color: colors.secondary)))
+                    : GridView.extent(
+                        maxCrossAxisExtent: 124,
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+                        mainAxisSpacing: 6,
+                        crossAxisSpacing: 6,
+                        children: [
+                          if (q.isEmpty) _createTile(colors),
+                          for (final s in mine)
+                            _tile(OwnStickerView(look: s.look, photo: s.photo),
+                                () => Navigator.pop(context, _draft(s)),
+                                onHold: () => _delete(s)),
+                          for (final id in ours)
+                            _tile(
+                                StickerImage(id),
+                                () =>
+                                    Navigator.pop(context, Draft(sticker: id))),
+                        ],
+                      ),
+              ),
+            ],
+          );
+        },
       );
+
+  Draft _draft(OwnSticker s) => Draft(sticker: s.look.encode(), image: s.photo);
+
+  Widget _tile(Widget sticker, VoidCallback onTap, {VoidCallback? onHold}) =>
+      InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        onLongPress: onHold,
+        onSecondaryTap: onHold,
+        child: Padding(padding: const EdgeInsets.all(4), child: sticker),
+      );
+
+  Widget _createTile(AppColors colors) => Padding(
+        padding: const EdgeInsets.all(8),
+        child: Material(
+          color: colors.field,
+          borderRadius: BorderRadius.circular(22),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: _create,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(CupertinoIcons.add_circled_solid,
+                    size: 34, color: colors.tint),
+                const SizedBox(height: 6),
+                Text('Create',
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: colors.text)),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  Future<void> _create() async {
+    final navigator = Navigator.of(context);
+    final made = await createSticker(context);
+    if (made != null && mounted) navigator.pop(_draft(made));
+  }
+
+  Future<void> _delete(OwnSticker sticker) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final sure = await confirm(context,
+        title: 'Delete this sticker?',
+        text: 'Chats where you sent it keep it.',
+        action: 'Delete');
+    if (!sure) return;
+    try {
+      await OwnStickers.instance.remove(sticker);
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text('That did not go through. Please try again.')));
+    }
+  }
 }
 
 class GifSearch extends StatefulWidget {
