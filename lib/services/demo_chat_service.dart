@@ -8,6 +8,7 @@ import '../feedback.dart';
 import '../hidden_chats.dart';
 import '../models.dart';
 import '../nicknames.dart';
+import '../own_stickers.dart';
 import '../people.dart';
 import '../truth_or_dare.dart';
 import '../wallpapers.dart';
@@ -22,6 +23,7 @@ class DemoChatService implements ChatService {
   DemoChatService() {
     People.instance.start(loadUser, loadGroupPhoto);
     Wallpapers.instance.start(this);
+    OwnStickers.instance.start(this);
     _seed();
   }
 
@@ -493,6 +495,19 @@ class DemoChatService implements ChatService {
     if (name.isNotEmpty) now[userId] = name;
     Nicknames.instance.value = now;
   }
+
+  final _stickers = <OwnSticker>[];
+
+  @override
+  Future<List<OwnSticker>> loadStickers() async => [..._stickers];
+
+  @override
+  Future<void> saveSticker(OwnSticker sticker) async =>
+      _stickers.insert(0, sticker);
+
+  @override
+  Future<void> deleteSticker(String id) async =>
+      _stickers.removeWhere((s) => s.id == id);
 
   @override
   Future<Uint8List?> loadWallpaper(String conversationId) async =>

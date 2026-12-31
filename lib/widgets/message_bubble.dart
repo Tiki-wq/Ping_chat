@@ -7,10 +7,12 @@ import '../chat_themes.dart';
 import '../data_saver.dart';
 import '../mentions.dart';
 import '../models.dart';
+import '../own_stickers.dart';
 import '../theme.dart';
 import 'emoji_text.dart';
 import 'game_bubble.dart';
 import 'event.dart';
+import 'own_sticker.dart';
 import 'poll.dart';
 import 'pop_in.dart';
 import 'sticker_sheet.dart';
@@ -128,6 +130,7 @@ class MessageBubble extends StatelessWidget {
     }
 
     final hasText = message.text.isNotEmpty;
+    final own = StickerLook.parse(message.sticker);
     final bigEmoji = message.image == null &&
         message.replyText == null &&
         message.text.runes.length <= 6 &&
@@ -139,7 +142,12 @@ class MessageBubble extends StatelessWidget {
           isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       children: [
         if (message.replyText != null) _quote(colors),
-        if (message.image != null)
+        if (own != null && message.image != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            child: OwnStickerView(look: own, photo: message.image!, size: 156),
+          )
+        else if (message.image != null)
           Padding(
             padding: EdgeInsets.fromLTRB(6, 0, 6, hasText ? 3 : 0),
             child: GestureDetector(
@@ -159,7 +167,7 @@ class MessageBubble extends StatelessWidget {
               ),
             ),
           ),
-        if (message.sticker != null)
+        if (message.sticker != null && own == null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6),
             child: StickerImage(message.sticker!, size: 148),

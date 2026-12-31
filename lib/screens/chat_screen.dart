@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../chat_locks.dart';
 import '../chat_themes.dart';
 import '../models.dart';
+import '../own_stickers.dart';
 import '../nicknames.dart';
 import '../drafts.dart';
 import '../data_saver.dart';
@@ -510,6 +511,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       onTranslate: message.text.isEmpty || message.game != null
           ? null
           : () => _translate(message),
+      onKeepSticker: message.senderId != _myId &&
+              message.image != null &&
+              StickerLook.parse(message.sticker) != null
+          ? () => _keepSticker(message)
+          : null,
       onReact: (emoji) =>
           _run(widget.service.react(widget.conversationId, message, emoji)),
       onUnsend: () => _run(widget.service
@@ -530,6 +536,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 message: message,
               ),
     );
+  }
+
+  Future<void> _keepSticker(Message message) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final mine = OwnStickers.instance;
+    String text;
+    try {
+      await mine.load();
+      if (mine.isFull) {
+        text = 'You have ${OwnStickers.most} stickers. Delete one first.';
+      } else {
+        await mine.add(StickerLook.parse(message.sticker)!, message.image!);
+        text = 'Added to your stickers.';
+      }
+    } catch (_) {
+      text = 'That did not go through. Please try again.';
+    }
+    messenger.showSnackBar(SnackBar(content: Text(text)));
   }
 
   /// Tells everyone in the chat about a screenshot of it.

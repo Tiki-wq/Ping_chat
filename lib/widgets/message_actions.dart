@@ -30,6 +30,7 @@ Future<void> showMessageActions(
   VoidCallback? onReport,
   VoidCallback? onSave,
   VoidCallback? onTranslate,
+  VoidCallback? onKeepSticker,
 }) {
   HapticFeedback.mediumImpact();
   return showGeneralDialog<void>(
@@ -62,6 +63,8 @@ Future<void> showMessageActions(
           ),
         if (onTranslate != null)
           (CupertinoIcons.globe, 'Say it in English', onTranslate, false),
+        if (onKeepSticker != null)
+          (CupertinoIcons.smiley, 'Add to my stickers', onKeepSticker, false),
         if (onSave != null) (CupertinoIcons.bookmark, 'Save', onSave, false),
         if (onForward != null)
           (
