@@ -13,6 +13,7 @@ class AppUser {
     this.photo,
     this.hidesSeen = false,
     this.hidesFriends = false,
+    this.isPublic = false,
     this.banner = 0,
     this.note = '',
     this.noteAt,
@@ -31,6 +32,9 @@ class AppUser {
 
   /// True if friends can't see who else you are friends with.
   final bool hidesFriends;
+
+  /// True if anyone with the link can see this profile, even without Ping.
+  final bool isPublic;
 
   /// Which colours are behind the photo on your profile.
   final int banner;
@@ -66,6 +70,7 @@ class AppUser {
   AppUser copyWith({
     bool? hidesSeen,
     bool? hidesFriends,
+    bool? isPublic,
     String? name,
     String? bio,
     Uint8List? Function()? photo,
@@ -86,8 +91,31 @@ class AppUser {
         isVerified: isVerified,
         hidesSeen: hidesSeen ?? this.hidesSeen,
         hidesFriends: hidesFriends ?? this.hidesFriends,
+        isPublic: isPublic ?? this.isPublic,
         banner: banner ?? this.banner,
       );
+}
+
+/// One of the pictures on somebody's profile.
+class ProfilePicture {
+  const ProfilePicture(
+      {required this.id, required this.bytes, required this.at});
+
+  /// How many fit on a profile, and the ids they can have.
+  static const max = 6;
+
+  final String id;
+  final Uint8List bytes;
+  final DateTime at;
+
+  /// The first id that is not used yet, or null if the profile is full.
+  static String? freeId(Iterable<ProfilePicture> used) {
+    final taken = {for (final p in used) p.id};
+    for (var i = 0; i < max; i++) {
+      if (!taken.contains('$i')) return '$i';
+    }
+    return null;
+  }
 }
 
 /// When somebody was last using Ping.

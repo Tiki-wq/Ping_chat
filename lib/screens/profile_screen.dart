@@ -15,16 +15,23 @@ import '../widgets/emoji_text.dart';
 import '../widgets/menu.dart';
 import '../widgets/motion.dart';
 import '../widgets/person_tile.dart';
+import '../widgets/profile_pictures.dart';
 import '../widgets/note_bubble.dart';
 import '../widgets/safety.dart';
 import 'chat_screen.dart';
 import 'people_screen.dart';
 import '../widgets/verified.dart';
 
-/// Where Ping lives on the web. A link with ?add=username opens a profile.
+export '../referral.dart' show usernameInLink;
+
+/// Where Ping lives on the web.
 const _home = pingAddress;
 
-String profileLink(String username) => '$_home?add=$username';
+/// The page of one person, such as ping-chat.masea.com.ng/@amina.
+String profileLink(String username) => '$_home@$username';
+
+/// Starts making an account, and remembers who invited you.
+String inviteLink(String username) => '$_home?add=$username';
 
 Future<void> copyProfileLink(BuildContext context, String username) async {
   final messenger = ScaffoldMessenger.of(context);
@@ -166,8 +173,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final colors = AppColors.of(context);
     return Scaffold(
       body: ListenableBuilder(
-        listenable: Listenable.merge(
-            [People.instance, _service.blocked, Nicknames.instance]),
+        listenable: Listenable.merge([
+          People.instance,
+          _service.blocked,
+          _service.friends,
+          Nicknames.instance,
+        ]),
         builder: (context, _) {
           final user = People.instance.find(widget.user.id) ?? widget.user;
           final isBlocked = _service.blocked.value.containsKey(user.id);
@@ -224,11 +235,34 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ],
                   ),
                 ),
+              if (!isBlocked) _pictures(colors, user),
               const SizedBox(height: 40),
             ],
           );
         },
       ),
+    );
+  }
+
+  Widget _pictures(AppColors colors, AppUser user) {
+    final canSee =
+        user.isPublic || _service.friends.value.ids.contains(user.id);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 24, 16, 0),
+      child: canSee
+          ? ProfilePictures(service: _service, userId: user.id)
+          : Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(CupertinoIcons.lock_fill,
+                    size: 14, color: colors.secondary),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text('Only friends see the pictures here.',
+                      style: TextStyle(fontSize: 14, color: colors.secondary)),
+                ),
+              ],
+            ),
     );
   }
 

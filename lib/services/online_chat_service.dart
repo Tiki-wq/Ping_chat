@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import '../db/db.dart';
+import '../db/values.dart' show unpack;
 import 'package:flutter/foundation.dart' show ValueNotifier, setEquals;
 
 import '../admin.dart';
@@ -169,6 +170,7 @@ class OnlineChatService implements ChatService {
     OwnStickers.instance.start(this);
     _chatList.clear();
     _openMessages.clear();
+    _pictures.clear();
     _blocksSub?.cancel();
     _blocksSub = null;
     blocked.value = const {};
@@ -355,6 +357,7 @@ class OnlineChatService implements ChatService {
         photo: (data['photo'] as Blob?)?.bytes,
         hidesSeen: data['hidesSeen'] as bool? ?? false,
         hidesFriends: data['hidesFriends'] as bool? ?? false,
+        isPublic: data['isPublic'] as bool? ?? false,
         banner: (data['banner'] as num?)?.toInt() ?? 0,
         note: data['note'] as String? ?? '',
         noteAt: data['noteAt'] == null ? null : _time(data['noteAt']),
@@ -399,6 +402,97 @@ class OnlineChatService implements ChatService {
     People.instance.put(_me!);
     _authChanges.add(_me);
     if (name != me.name) await _renameInChats(name);
+  }
+
+  // ------------------------------------------------------- public profiles
+
+  CollectionReference _picturesOf(String userId) =>
+      _db.collection('users').doc(userId).collection('pictures');
+
+  /// Kept until you sign out, so opening a profile twice reads it once.
+  final Map<String, List<ProfilePicture>> _pictures = {};
+
+  static ChatException _profileError(DbException e) =>
+      ChatException(e.code == 'permission-denied'
+          ? 'Public profiles are not switched on yet.'
+          : 'That did not go through. Check your connection.');
+
+  @override
+  Future<void> setPublic(bool isPublic) async {
+    try {
+      await _db.collection('users').doc(_uid).update({'isPublic': isPublic});
+    } on DbException catch (e) {
+      throw _profileError(e);
+    }
+    _me = _me!.copyWith(isPublic: isPublic);
+    People.instance.put(_me!);
+    _authChanges.add(_me);
+  }
+
+  @override
+  Future<AppUser?> publicProfile(String username) async {
+    final q = username.trim().toLowerCase().replaceFirst('@', '');
+    if (!RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(q)) return null;
+    final found = unpack(await _server.call('public_profile', {'username': q}));
+    if (found is! Map) return null;
+    final id = found['id'] as String;
+    _pictures[id] = _picturesFrom({
+      for (final p in found['pictures'] as List)
+        '${(p as Map)['id']}': (p['picture'] as Map).cast<String, dynamic>(),
+    });
+    return _userFrom(id, (found['profile'] as Map).cast<String, dynamic>())
+        .copyWith(isPublic: true);
+  }
+
+  List<ProfilePicture> _picturesFrom(Map<String, Map<String, dynamic>> all) => [
+        for (final e in all.entries)
+          _orNull(() => ProfilePicture(
+              id: e.key,
+              bytes: (e.value['bytes'] as Blob).bytes,
+              at: _time(e.value['at']))),
+      ].nonNulls.toList()
+        ..sort((a, b) => b.at.compareTo(a.at));
+
+  @override
+  Future<List<ProfilePicture>> pictures(String userId) async {
+    final known = _pictures[userId];
+    if (known != null) return known;
+    final found = await _picturesOf(userId).limit(ProfilePicture.max).get();
+    return _pictures[userId] =
+        _picturesFrom({for (final d in found.docs) d.id: d.data()});
+  }
+
+  @override
+  Future<void> addPicture(Uint8List bytes) async {
+    try {
+      final mine = await pictures(_uid);
+      final id = ProfilePicture.freeId(mine);
+      if (id == null) {
+        throw const ChatException('Your profile is full. Remove one first.');
+      }
+      await _picturesOf(_uid)
+          .doc(id)
+          .set({'bytes': Blob(bytes), 'at': FieldValue.serverTimestamp()});
+      _pictures[_uid] = [
+        ProfilePicture(id: id, bytes: bytes, at: DateTime.now()),
+        ...mine,
+      ];
+    } on DbException catch (e) {
+      throw _profileError(e);
+    }
+  }
+
+  @override
+  Future<void> removePicture(String pictureId) async {
+    try {
+      await _picturesOf(_uid).doc(pictureId).delete();
+    } on DbException catch (e) {
+      throw _profileError(e);
+    }
+    _pictures[_uid] = [
+      for (final p in _pictures[_uid] ?? const <ProfilePicture>[])
+        if (p.id != pictureId) p,
+    ];
   }
 
   /// Every chat keeps a copy of its members' names.
@@ -528,6 +622,9 @@ class OnlineChatService implements ChatService {
         await communities.forgetMe();
         for (final doc in (await _saved.get()).docs) {
           await doc.reference.delete();
+        }
+        for (var i = 0; i < ProfilePicture.max; i++) {
+          await _picturesOf(me.id).doc('$i').delete();
         }
       } on DbException catch (e) {
         if (!_isRefused(e)) rethrow;
@@ -1364,6 +1461,23 @@ class OnlineChatService implements ChatService {
   Future<List<AppUser>> searchUsers(String query) async {
     final q = query.trim().toLowerCase().replaceFirst('@', '');
     if (q.isEmpty) return [];
+    final List<AppUser> found;
+    try {
+      final ids = await _server.call('search_people', {'search': q}) as List;
+      found = (await Future.wait([for (final id in ids) loadUser('$id')]))
+          .nonNulls
+          .toList();
+    } on DbException catch (e) {
+      if (e.isPassing) rethrow;
+      return _searchUsernames(q);
+    }
+    return found
+      ..forEach(People.instance.put)
+      ..removeWhere((u) => blocked.value.containsKey(u.id));
+  }
+
+  /// For a database that can't search by name yet.
+  Future<List<AppUser>> _searchUsernames(String q) async {
     final result = await _db
         .collection('users')
         .where('username', isGreaterThanOrEqualTo: q)

@@ -11,6 +11,7 @@ import 'package:ping_chat/main.dart';
 import 'package:ping_chat/models.dart';
 import 'package:ping_chat/screens/auth_screen.dart';
 import 'package:ping_chat/screens/friends_screen.dart';
+import 'package:ping_chat/screens/me_screen.dart';
 import 'package:ping_chat/screens/profile_screen.dart';
 import 'package:ping_chat/services/chat_service.dart';
 import 'package:ping_chat/services/demo_chat_service.dart';
@@ -23,6 +24,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 Future<void> showInFriends(WidgetTester tester, String text) async {
   await tester.dragUntilVisible(
       find.text(text), find.byType(FriendsScreen), const Offset(0, -60));
+  await tester.pumpAndSettle();
+}
+
+/// The same for the Me tab, leaving the row clear of the buttons in the corner.
+Future<void> showInMe(WidgetTester tester, String text) async {
+  await tester.dragUntilVisible(
+      find.text(text), find.byType(MeScreen), const Offset(0, -120));
+  await tester.drag(find.byType(MeScreen), const Offset(0, -120));
   await tester.pumpAndSettle();
 }
 
@@ -154,7 +163,7 @@ void main() {
   testWidgets('changes the look and colour from the Me tab', (tester) async {
     await open(tester);
     await tab(tester, 'Me');
-    await tester.ensureVisible(find.text('Appearance'));
+    await showInMe(tester, 'Appearance');
     await tester.tap(find.text('Appearance'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Dim'));
@@ -299,7 +308,9 @@ void main() {
     final service = await open(tester);
     await tab(tester, 'Friends');
     expect(find.text('New followers'), findsOneWidget);
-    await tester.ensureVisible(find.text('Follow back'));
+    // Up a little, away from the buttons in the corner.
+    await tester.drag(find.byType(FriendsScreen), const Offset(0, -120));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Follow back'));
     await tester.pumpAndSettle();
     expect(service.follows.value.following, {'amina', 'tunde'});
@@ -344,6 +355,7 @@ void main() {
     usePhone(tester, const Size(400, 800));
     await open(tester);
     await tab(tester, 'Me');
+    await showInMe(tester, 'Saved messages');
     final arrows = {
       for (final e in find.byIcon(CupertinoIcons.chevron_right).evaluate())
         tester.getTopRight(find.byWidget(e.widget)).dx.round(),

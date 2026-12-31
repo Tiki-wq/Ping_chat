@@ -29,7 +29,7 @@ class InviteScreen extends StatefulWidget {
 class _InviteScreenState extends State<InviteScreen> {
   late Future<List<String>> _joined = widget.service.referrals();
 
-  String get _link => profileLink(widget.service.me?.username ?? '');
+  String get _link => inviteLink(widget.service.me?.username ?? '');
 
   Future<void> _share() async {
     final text = 'Join me on Ping! We can chat, call and share stories: $_link';

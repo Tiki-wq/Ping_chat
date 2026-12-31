@@ -775,7 +775,10 @@ class _BadgesScreenState extends State<_BadgesScreen> {
         final name = asked.toLowerCase().replaceFirst('@', '');
         found = [
           // The search leaves you out.
-          if (me != null && me.username.startsWith(name)) me,
+          if (me != null &&
+              (me.username.startsWith(name) ||
+                  me.name.toLowerCase().startsWith(name)))
+            me,
           ...await widget.service.searchUsers(asked),
         ];
       } catch (_) {
@@ -840,7 +843,7 @@ class _BadgesScreenState extends State<_BadgesScreen> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                 child: CupertinoSearchTextField(
-                  placeholder: 'Find somebody by username',
+                  placeholder: 'Find somebody by name or username',
                   autocorrect: false,
                   onChanged: _search,
                   backgroundColor: colors.field,
@@ -858,7 +861,7 @@ class _BadgesScreenState extends State<_BadgesScreen> {
               else if (people.isEmpty)
                 note(_query.isEmpty
                     ? 'Nobody has the badge yet. Search for somebody you know.'
-                    : 'Nobody found with that username.')
+                    : 'Nobody found with that name.')
               else
                 CardGroup(children: [for (final p in people) _tile(p)]),
             ],

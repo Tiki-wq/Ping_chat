@@ -10,6 +10,7 @@ import 'package:ping_chat/models.dart';
 import 'package:ping_chat/ongoing_call.dart';
 import 'package:ping_chat/scheduled.dart';
 import 'package:ping_chat/screens/games_screen.dart';
+import 'package:ping_chat/screens/me_screen.dart';
 import 'package:ping_chat/services/community_service.dart';
 import 'package:ping_chat/services/demo_chat_service.dart';
 import 'package:ping_chat/translate.dart';
@@ -38,6 +39,13 @@ void main() {
   Future<void> close(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 6));
+  }
+
+  /// Long lists only build what is near, so this scrolls there first.
+  Future<void> showInMe(WidgetTester tester, String text) async {
+    await tester.dragUntilVisible(
+        find.text(text), find.byType(MeScreen), const Offset(0, -120));
+    await tester.pumpAndSettle();
   }
 
   Future<void> tap(WidgetTester tester, Finder what) async {
@@ -152,6 +160,7 @@ void main() {
     // Nothing on the first screen gives it away. It is in Me.
     expect(find.text('Hidden chats'), findsNothing);
     await tap(tester, find.byIcon(CupertinoIcons.person_crop_circle));
+    await showInMe(tester, 'Hidden chats');
     await tap(tester, find.text('Hidden chats'));
     await pin(tester, '9999');
     expect(find.text('That PIN is not right.'), findsOneWidget);
@@ -336,6 +345,7 @@ void main() {
     await tap(tester, find.byTooltip('Back'));
     await tester.tap(find.byIcon(CupertinoIcons.person_crop_circle));
     await tester.pumpAndSettle();
+    await showInMe(tester, 'Saved messages');
     await tap(tester, find.text('Saved messages'));
     expect(find.text('Did you see the match?'), findsOneWidget);
     await close(tester);

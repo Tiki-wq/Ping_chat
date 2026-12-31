@@ -179,7 +179,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: CupertinoSearchTextField(
-                placeholder: 'Find people by username',
+                placeholder: 'Find people by name or username',
                 onChanged: _search,
                 backgroundColor: colors.field,
                 borderRadius: BorderRadius.circular(23),
@@ -222,7 +222,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
           else if (_searchFailed)
             _note(colors, 'Search failed. Check your connection.')
           else if (_results.isEmpty)
-            _note(colors, 'Nobody found with that username.'),
+            _note(colors, 'Nobody found with that name.'),
           if (_results.isNotEmpty)
             CardGroup(children: [
               for (final user in _results)
