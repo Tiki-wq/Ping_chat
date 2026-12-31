@@ -289,36 +289,6 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 
-  /// Everybody had to sign in again after the move to Supabase. The note about
-  /// it goes away by itself.
-  static final _noteUntil = DateTime(2027, 1, 15);
-
-  Widget _movedNote(AppColors colors) => Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: colors.field,
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Used Ping before?',
-                style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: colors.text)),
-            const SizedBox(height: 4),
-            Text(
-              'Ping got an upgrade, so everyone signs in again. Use the same '
-              'email and password as before. Your chats and friends are still '
-              'here.',
-              style: TextStyle(
-                  fontSize: 15, height: 1.35, color: colors.secondary),
-            ),
-          ],
-        ),
-      );
-
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
@@ -355,12 +325,6 @@ class _AuthScreenState extends State<AuthScreen> {
                           textAlign: TextAlign.center,
                           style: TextStyle(color: colors.secondary),
                         ),
-                      ],
-                      if (!_creating &&
-                          !widget.service.isDemo &&
-                          DateTime.now().isBefore(_noteUntil)) ...[
-                        const SizedBox(height: 20),
-                        _movedNote(colors),
                       ],
                       const SizedBox(height: 28),
                       if (_creating) ...[
