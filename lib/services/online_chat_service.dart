@@ -329,6 +329,7 @@ class OnlineChatService implements ChatService {
         note: data['note'] as String? ?? '',
         noteAt: data['noteAt'] == null ? null : _time(data['noteAt']),
         birthday: data['birthday'] as String? ?? '',
+        isVerified: data['verified'] == true,
       );
 
   @override

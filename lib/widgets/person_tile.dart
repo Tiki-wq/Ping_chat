@@ -9,6 +9,7 @@ import 'avatar.dart';
 import 'emoji_text.dart';
 import 'menu.dart';
 import 'motion.dart';
+import 'verified.dart';
 
 /// One person in a list, with room for buttons on the right.
 class PersonTile extends StatelessWidget {
@@ -43,13 +44,16 @@ class PersonTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  EmojiText(name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
-                          color: colors.text)),
+                  VerifiedName(
+                      userId: id,
+                      size: 17,
+                      child: EmojiText(name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600,
+                              color: colors.text))),
                   const SizedBox(height: 1),
                   EmojiText(detail,
                       maxLines: 2,

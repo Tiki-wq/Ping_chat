@@ -17,6 +17,7 @@ class AppUser {
     this.note = '',
     this.noteAt,
     this.birthday = '',
+    this.isVerified = false,
   });
 
   final String id;
@@ -37,6 +38,9 @@ class AppUser {
   /// A few words that show above their photo for a day.
   final String note;
   final DateTime? noteAt;
+
+  /// Has the blue badge. Nobody can give it to themselves.
+  final bool isVerified;
 
   /// Month and day, such as "07-24", or nothing. Never the year.
   final String birthday;
@@ -79,6 +83,7 @@ class AppUser {
         note: note ?? this.note,
         noteAt: noteAt ?? this.noteAt,
         birthday: birthday ?? this.birthday,
+        isVerified: isVerified,
         hidesSeen: hidesSeen ?? this.hidesSeen,
         hidesFriends: hidesFriends ?? this.hidesFriends,
         banner: banner ?? this.banner,

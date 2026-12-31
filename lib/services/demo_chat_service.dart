@@ -29,6 +29,7 @@ class DemoChatService implements ChatService {
         id: 'amina',
         name: 'Amina Bello',
         username: 'amina',
+        isVerified: true,
         bio: 'Party planner. Always early.',
         note: 'Who has a speaker? 🔊',
         noteAt: DateTime.now()),

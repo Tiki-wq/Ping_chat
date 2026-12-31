@@ -48,6 +48,7 @@ import 'forward_screen.dart';
 import 'group_call_screen.dart';
 import 'once_viewer.dart';
 import 'profile_screen.dart';
+import '../widgets/verified.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -824,15 +825,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                 Row(
                                   children: [
                                     Flexible(
-                                      child: EmojiText(
-                                        chat.titleFor(_myId),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                            fontSize: 17,
-                                            fontWeight: FontWeight.w700,
-                                            color: colors.text),
-                                      ),
+                                      child: VerifiedName(
+                                          userId: chat.isGroup
+                                              ? null
+                                              : chat
+                                                  .othersThan(_myId)
+                                                  .firstOrNull,
+                                          size: 17,
+                                          child: EmojiText(
+                                            chat.titleFor(_myId),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                                fontSize: 17,
+                                                fontWeight: FontWeight.w700,
+                                                color: colors.text),
+                                          )),
                                     ),
                                     if (chat.vanishAfter != null)
                                       Padding(
@@ -1182,8 +1190,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               alignment: Alignment.centerLeft,
               child: _onWall(
                   colors,
-                  Text(_conversation!.nameOf(message.senderId),
-                      style: TextStyle(fontSize: 12, color: colors.secondary))),
+                  VerifiedName(
+                      userId: message.senderId,
+                      size: 13,
+                      child: Text(_conversation!.nameOf(message.senderId),
+                          style: TextStyle(
+                              fontSize: 12, color: colors.secondary)))),
             ),
           ),
         SwipeToReply(
