@@ -98,7 +98,7 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     super.initState();
     _locks.start(widget.service);
     _locks.addListener(_redraw);
-    SeenStories.instance.load();
+    _loadSeen();
     WidgetsBinding.instance.addObserver(this);
     widget.service.blocked.addListener(_redraw);
     widget.service.hidden.addListener(_hiddenChanged);
@@ -145,7 +145,11 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
   bool _isVisible = true;
   DateTime _leftAt = DateTime.now();
 
+  void _loadSeen() =>
+      SeenStories.instance.load(_me.id, widget.service.seenStories).ignore();
+
   Future<void> _reload() {
+    _loadSeen();
     _storyPeople = null; // Follows the stories again too.
     _watchStories(_chats);
     // Their notes and photos may have changed.

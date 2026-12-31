@@ -606,6 +606,9 @@ class DemoChatService implements ChatService {
   Future<void> markStorySeen(Story story) async {}
 
   @override
+  Future<List<String>> seenStories() async => const [];
+
+  @override
   Future<List<String>> storyViewers(Story story) async =>
       const ['Amina Bello', 'Yusuf Danladi'];
 
