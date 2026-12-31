@@ -80,6 +80,13 @@ abstract class ChatService {
 
   // For the admin page. The server refuses everybody else.
   Future<AdminView> adminView();
+
+  /// A hundred people at most, after the first [skip].
+  Future<List<AdminPerson>> adminEveryone(String search, int skip);
+
+  /// One of the numbers of [AdminPeople.activity] for each of the last seven
+  /// days, today last.
+  Future<List<int>> adminWeek(String what);
   Future<void> setVerified(String userId, bool value);
   Future<void> setReportDone(String id, bool done);
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
@@ -15,6 +16,7 @@ import '../widgets/card_list.dart';
 import '../widgets/emoji_text.dart';
 import '../widgets/feedback_button.dart' show ChoicePill;
 import '../widgets/menu.dart';
+import '../widgets/motion.dart';
 import '../widgets/person_tile.dart';
 import '../widgets/pull_to_refresh.dart';
 import '../widgets/settings_list.dart';
@@ -140,19 +142,31 @@ class _AdminScreenState extends State<AdminScreen> with WidgetsBindingObserver {
                     child: Column(
                       children: [
                         Row(children: [
-                          _count(colors, view.people, 'People'),
+                          _count(colors, view.people, 'People',
+                              onTap: () => _push(_EveryoneScreen(
+                                  service: widget.service, live: _live))),
                           const SizedBox(width: 10),
-                          _count(colors, view.online, 'Online now'),
+                          _count(colors, view.online, 'Online now',
+                              list: _Who.online),
                         ]),
                         const SizedBox(height: 10),
-                        Row(children: [
-                          _count(colors, view.today, 'Active in 24 hours'),
-                          const SizedBox(width: 10),
-                          _count(colors, view.fresh, 'New in 7 days'),
-                        ]),
+                        IntrinsicHeight(
+                            child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                              _count(colors, view.today, 'Active in 24 hours',
+                                  list: _Who.active),
+                              const SizedBox(width: 10),
+                              _count(colors, view.fresh, 'New in 7 days',
+                                  list: _Who.joined),
+                            ])),
                       ],
                     ),
                   ),
+                  if (view.who case final who?) ...[
+                    _joined(colors, who.joined),
+                    _activity(colors, who.activity),
+                  ],
                   SettingsGroup(
                       rows: [
                         SettingsRow(
@@ -185,35 +199,533 @@ class _AdminScreenState extends State<AdminScreen> with WidgetsBindingObserver {
                       note: _failed
                           ? 'No connection. These numbers may be old.'
                           : 'Only you can see this page. It keeps itself up to '
-                              'date.'),
+                              'date, and never shows what people write to each '
+                              'other.'),
                 ],
               ),
             ),
     );
   }
 
-  Widget _count(AppColors colors, int value, String label) => Expanded(
-        child: MergeSemantics(
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
-            decoration: BoxDecoration(
-                color: colors.field, borderRadius: BorderRadius.circular(24)),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('$value',
-                    style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.5,
-                        color: colors.text)),
-                Text(label,
-                    style: TextStyle(fontSize: 14, color: colors.secondary)),
-              ],
+  Widget _activity(AppColors colors, Map<String, int> activity) {
+    Widget row(String key, String label, IconData icon, int color) =>
+        SettingsRow(
+            icon: icon,
+            color: Color(color),
+            label: label,
+            value: '${activity[key] ?? 0}',
+            onTap: () => _push(_WeekScreen(
+                service: widget.service,
+                live: _live,
+                what: key,
+                title: label)));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(22, 26, 22, 0),
+          child: Text('In the last 24 hours',
+              style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                  color: colors.text)),
+        ),
+        SettingsGroup(rows: [
+          row('messages', 'Messages sent', CupertinoIcons.chat_bubble_fill,
+              0xFF2F6BFF),
+          row('chats', 'Chats in use', CupertinoIcons.person_2_fill,
+              0xFF7A4DF3),
+          row('calls', 'Calls', CupertinoIcons.phone_fill, 0xFF1B8549),
+          row('games', 'Games started', CupertinoIcons.game_controller_solid,
+              0xFFC2500F),
+        ]),
+      ],
+    );
+  }
+
+  void _show(_Who list) =>
+      _push(_PeopleScreen(service: widget.service, live: _live, list: list));
+
+  Widget _joined(AppColors colors, List<AdminPerson> people) => Padding(
+        padding: const EdgeInsets.only(top: 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 0, 10, 2),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text('Just joined',
+                        style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w700,
+                            color: colors.text)),
+                  ),
+                  if (people.length > 3)
+                    TextButton(
+                        onPressed: () => _show(_Who.joined),
+                        child: const Text('See all',
+                            style: TextStyle(
+                                fontSize: 15.5, fontWeight: FontWeight.w600)))
+                  else
+                    const SizedBox(height: 40),
+                ],
+              ),
             ),
+            if (people.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 22),
+                child: Text(_Who.joined.empty,
+                    style: TextStyle(fontSize: 15, color: colors.secondary)),
+              )
+            else
+              CardGroup(children: [
+                for (final p in people.take(3))
+                  _PersonRow(
+                      key: ValueKey(p.id), service: widget.service, person: p),
+              ]),
+          ],
+        ),
+      );
+
+  Widget _count(AppColors colors, int value, String label,
+      {_Who? list, VoidCallback? onTap}) {
+    final canOpen = _live.value?.who != null;
+    final card = _number(colors, value, label, canOpen);
+    return Expanded(
+        child: canOpen
+            ? Pressable(
+                label: '$value $label',
+                onTap: onTap ?? () => _show(list!),
+                child: card)
+            : card);
+  }
+
+  Widget _number(AppColors colors, int value, String label, bool canOpen) =>
+      MergeSemantics(
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
+          decoration: BoxDecoration(
+              color: colors.field, borderRadius: BorderRadius.circular(24)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('$value',
+                        style: TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.5,
+                            color: colors.text)),
+                  ),
+                  if (canOpen)
+                    Icon(CupertinoIcons.chevron_right,
+                        size: 16, color: colors.secondary),
+                ],
+              ),
+              Text(label,
+                  style: TextStyle(fontSize: 14, color: colors.secondary)),
+            ],
           ),
         ),
       );
+}
+
+enum _Who {
+  online('Online now', 'Nobody else is online right now.'),
+  active('Active in 24 hours', 'Nobody was here in the last 24 hours.'),
+  joined('Just joined', 'Nobody joined in the last 7 days.');
+
+  const _Who(this.title, this.empty);
+
+  final String title;
+  final String empty;
+
+  List<AdminPerson> of(AdminPeople who) => switch (this) {
+        online => who.online,
+        active => who.active,
+        joined => who.joined,
+      };
+}
+
+class _PersonRow extends StatelessWidget {
+  const _PersonRow(
+      {super.key,
+      required this.service,
+      required this.person,
+      this.isOnline = false});
+
+  final ChatService service;
+  final AdminPerson person;
+  final bool isOnline;
+
+  @override
+  Widget build(BuildContext context) => PersonTile(
+        id: person.id,
+        name: person.name,
+        detail: [
+          '@${person.username}',
+          if (isOnline) 'Online' else if (person.at case final at?) agoText(at),
+        ].join(' · '),
+        onTap: () => openProfile(
+            context,
+            service,
+            AppUser(
+                id: person.id, name: person.name, username: person.username)),
+        trailing: [
+          if (isOnline)
+            Container(
+              width: 11,
+              height: 11,
+              margin: const EdgeInsets.only(right: 8),
+              decoration: const BoxDecoration(
+                  color: Color(0xFF22A559), shape: BoxShape.circle),
+            ),
+        ],
+      );
+}
+
+/// The people behind one of the numbers. It follows along while it is open.
+class _PeopleScreen extends StatelessWidget {
+  const _PeopleScreen(
+      {required this.service, required this.live, required this.list});
+
+  final ChatService service;
+  final ValueListenable<AdminView?> live;
+  final _Who list;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Scaffold(
+      appBar: _bar(context, list.title),
+      body: ValueListenableBuilder(
+        valueListenable: live,
+        builder: (context, view, _) {
+          final who = view?.who;
+          final people = who == null ? const <AdminPerson>[] : list.of(who);
+          final online = {...?who?.online.map((p) => p.id)};
+          if (people.isEmpty) {
+            return Center(
+                child: Text(list.empty,
+                    style: TextStyle(fontSize: 16, color: colors.secondary)));
+          }
+          return ListView(
+            padding: EdgeInsets.only(
+                top: 6, bottom: 24 + MediaQuery.paddingOf(context).bottom),
+            children: [
+              CardGroup(children: [
+                for (final p in people)
+                  _PersonRow(
+                      key: ValueKey(p.id),
+                      service: service,
+                      person: p,
+                      isOnline: list != _Who.joined && online.contains(p.id)),
+              ]),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 12, 22, 0),
+                child: Text(
+                    list == _Who.joined
+                        ? 'People who came over from the old Ping are not in '
+                            'this list.'
+                        : 'People who hide when they are online are not in '
+                            'this list.',
+                    style: TextStyle(fontSize: 14, color: colors.secondary)),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// One number, day by day.
+class _WeekScreen extends StatefulWidget {
+  const _WeekScreen(
+      {required this.service,
+      required this.live,
+      required this.what,
+      required this.title});
+
+  final ChatService service;
+  final ValueListenable<AdminView?> live;
+  final String what;
+  final String title;
+
+  @override
+  State<_WeekScreen> createState() => _WeekScreenState();
+}
+
+class _WeekScreenState extends State<_WeekScreen> {
+  List<int>? _days;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    // Whenever the numbers on the page before this one are new.
+    widget.live.addListener(_load);
+  }
+
+  @override
+  void dispose() {
+    widget.live.removeListener(_load);
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final days = await widget.service.adminWeek(widget.what);
+      if (mounted) {
+        setState(() {
+          _days = days;
+          _failed = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final days = _days;
+    final now = DateTime.now();
+    return Scaffold(
+      appBar: _bar(context, widget.title),
+      body: days == null
+          ? Center(
+              child: _failed
+                  ? PillButton('Try again', onTap: _load)
+                  : const CupertinoActivityIndicator())
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 32),
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                  decoration: BoxDecoration(
+                      color: colors.field,
+                      borderRadius: BorderRadius.circular(24)),
+                  child: Column(
+                    children: [
+                      for (var i = days.length - 1; i >= 0; i--)
+                        _day(
+                            colors,
+                            dayLabel(
+                                DateTime(now.year, now.month,
+                                    now.day - (days.length - 1 - i)),
+                                now: now),
+                            days[i],
+                            days.reduce(max)),
+                    ],
+                  ),
+                ),
+                if (widget.what == 'messages' || widget.what == 'chats')
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 12, 6, 0),
+                    child: Text('Messages that disappeared are not counted.',
+                        style:
+                            TextStyle(fontSize: 14, color: colors.secondary)),
+                  ),
+              ],
+            ),
+    );
+  }
+
+  Widget _day(AppColors colors, String label, int value, int most) =>
+      MergeSemantics(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 82,
+                child: Text(label,
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: label == 'Today'
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: colors.text)),
+              ),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FractionallySizedBox(
+                    widthFactor: most == 0 ? 0.02 : max(0.02, value / most),
+                    child: Container(
+                      height: 14,
+                      decoration: BoxDecoration(
+                          color: value == 0 ? colors.soft : AppColors.accent,
+                          borderRadius: BorderRadius.circular(7)),
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 54,
+                child: Text('$value',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: colors.text)),
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
+/// Everybody on Ping, with a search. More load as you scroll.
+class _EveryoneScreen extends StatefulWidget {
+  const _EveryoneScreen({required this.service, required this.live});
+
+  final ChatService service;
+  final ValueListenable<AdminView?> live;
+
+  @override
+  State<_EveryoneScreen> createState() => _EveryoneScreenState();
+}
+
+class _EveryoneScreenState extends State<_EveryoneScreen> {
+  static const _page = 100;
+
+  final _people = <String, AdminPerson>{};
+  String _query = '';
+  Timer? _wait;
+  bool _busy = false;
+  bool _isAll = false;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _more();
+  }
+
+  @override
+  void dispose() {
+    _wait?.cancel();
+    super.dispose();
+  }
+
+  void _search(String text) {
+    _wait?.cancel();
+    _wait = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted || text.trim() == _query) return;
+      setState(() {
+        _query = text.trim();
+        _people.clear();
+        _busy = _isAll = false;
+      });
+      _more();
+    });
+  }
+
+  Future<void> _more() async {
+    if (_busy || _isAll) return;
+    final asked = _query;
+    setState(() {
+      _busy = true;
+      _failed = false;
+    });
+    try {
+      final found = await widget.service.adminEveryone(asked, _people.length);
+      if (!mounted || asked != _query) return;
+      final before = _people.length;
+      for (final p in found) {
+        _people[p.id] = p;
+      }
+      _isAll = found.length < _page || _people.length == before;
+    } catch (_) {
+      if (!mounted || asked != _query) return;
+      _failed = true;
+    }
+    setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Scaffold(
+      appBar: _bar(context, 'People'),
+      body: ValueListenableBuilder(
+        valueListenable: widget.live,
+        builder: (context, view, _) {
+          final online = {...?view?.who?.online.map((p) => p.id)};
+          final people = _people.values.toList();
+          return NotificationListener<ScrollNotification>(
+            onNotification: (n) {
+              if (n.metrics.extentAfter < 600 && !_failed) _more();
+              return false;
+            },
+            child: ListView.builder(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: EdgeInsets.only(
+                  bottom: 24 + MediaQuery.paddingOf(context).bottom),
+              itemCount: people.length + 2,
+              itemBuilder: (context, i) {
+                if (i == 0) {
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                    child: CupertinoSearchTextField(
+                      placeholder: 'Name or username',
+                      autocorrect: false,
+                      onChanged: _search,
+                      backgroundColor: colors.field,
+                      borderRadius: BorderRadius.circular(23),
+                      padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
+                      prefixInsets: const EdgeInsets.only(left: 14),
+                      style: TextStyle(
+                          color: colors.text,
+                          fontSize: 17,
+                          fontFamily: appFont),
+                    ),
+                  );
+                }
+                if (i <= people.length) {
+                  final p = people[i - 1];
+                  return Material(
+                    key: ValueKey(p.id),
+                    color: colors.background,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: _PersonRow(
+                          service: widget.service,
+                          person: p,
+                          isOnline: online.contains(p.id)),
+                    ),
+                  );
+                }
+                return Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Center(
+                    child: _busy
+                        ? const CupertinoActivityIndicator()
+                        : _failed
+                            ? PillButton('Try again', onTap: _more)
+                            : people.isEmpty
+                                ? Text('Nobody found.',
+                                    style: TextStyle(
+                                        fontSize: 16, color: colors.secondary))
+                                : const SizedBox.shrink(),
+                  ),
+                );
+              },
+            ),
+          );
+        },
+      ),
+    );
+  }
 }
 
 /// Gives the blue badge, and takes it away.
