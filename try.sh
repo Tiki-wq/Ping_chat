@@ -7,6 +7,9 @@ cd "$(dirname "$0")"
 rm -f lib/daily_limit.dart lib/firebase_options.dart test/daily_limit_test.dart \
   lib/services/firebase_chat_service.dart
 flutter pub get
-flutter build web --release
+# Phones that still have an older Ping open see this and update themselves.
+BUILD=$(date +%s)
+flutter build web --release --dart-define=PING_BUILD=$BUILD
+echo "$BUILD" > build/web/build.txt
 firebase hosting:channel:deploy supabase-test --expires 30d
 echo "Done. Open the link after \"Channel URL\"."
