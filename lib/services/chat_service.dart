@@ -248,6 +248,9 @@ abstract class ChatService {
   Future<void> deleteStory(Story story);
   Future<void> markStorySeen(Story story);
 
+  /// The ids of the stories you watched lately, on any device.
+  Future<List<String>> seenStories();
+
   /// Names of the people who saw your story.
   Future<List<String>> storyViewers(Story story);
 }

@@ -1929,6 +1929,14 @@ class OnlineChatService implements ChatService {
   }
 
   @override
+  Future<List<String>> seenStories() async => [
+        for (final id
+            in await _server.call('my_seen_stories', const {}) as List? ??
+                const [])
+          '$id',
+      ];
+
+  @override
   Future<List<String>> storyViewers(Story story) async {
     final views =
         await _storiesOf(_uid).doc(story.id).collection('views').get();
