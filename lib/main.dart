@@ -25,6 +25,9 @@ import 'services/screen_watch.dart';
 import 'services/updates.dart';
 import 'sounds.dart';
 import 'supabase_config.dart';
+import 'human_native.dart' if (dart.library.js_interop) 'human_web.dart';
+import 'screens/updating_screen.dart';
+import 'updating.dart';
 import 'theme.dart';
 import 'wallpapers.dart';
 import 'widgets/call_window.dart';
@@ -60,8 +63,11 @@ class PingStart extends StatefulWidget {
     ScreenWatch.instance.protect(false).ignore();
     if (!isOnline) return DemoChatService();
     final online = _online ??= () {
-      Db.instance = Db(Server(supabaseUrl, supabaseKey));
-      return OnlineChatService();
+      Db.instance = Db(Server(supabaseUrl, supabaseKey,
+          prove: turnstileKey.isEmpty ? null : () => proveHuman(turnstileKey)));
+      final service = OnlineChatService();
+      Updating.instance.ask = service.isUpdating;
+      return service;
     }();
     await online.restoreSession(_openedWith);
     _openedWith = null;
@@ -79,7 +85,19 @@ class _PingStartState extends State<PingStart> {
   @override
   void initState() {
     super.initState();
+    Updating.instance.addListener(_opened);
     _load();
+  }
+
+  @override
+  void dispose() {
+    Updating.instance.removeListener(_opened);
+    super.dispose();
+  }
+
+  /// Ping could not start while it was closed.
+  void _opened() {
+    if (!Updating.instance.isOn && _service == null) _load();
   }
 
   Future<void> _load() async {
@@ -97,11 +115,24 @@ class _PingStartState extends State<PingStart> {
   }
 
   @override
-  Widget build(BuildContext context) => Splash(
-        ready: _service != null,
-        app: (_) => PingApp(service: _service!),
-        error: _error,
-        onRetry: _load,
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([Updating.instance, OngoingCall.instance]),
+        builder: (_, __) {
+          final service = _service;
+          // A call goes on: it does not need the server.
+          if (Updating.instance.isOn && !OngoingCall.instance.isActive) {
+            return UpdatingScreen(
+                onSignIn: service != null && service.me == null
+                    ? () => Updating.instance.isOn = false
+                    : null);
+          }
+          return Splash(
+            ready: service != null,
+            app: (_) => PingApp(service: service!),
+            error: _error,
+            onRetry: _load,
+          );
+        },
       );
 }
 

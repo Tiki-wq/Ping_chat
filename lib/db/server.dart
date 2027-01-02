@@ -7,10 +7,12 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../updating.dart';
+
 /// Something the server, or the way to it, did not like. The [code] is one of:
 /// permission-denied, not-found, aborted, unavailable, unauthenticated,
 /// invalid-credential, email-already-in-use, weak-password, invalid-email,
-/// too-many-requests, unknown.
+/// too-many-requests, not-human, throwaway-email, unknown.
 class DbException implements Exception {
   const DbException(this.code, [this.message = '']);
 
@@ -60,13 +62,16 @@ class Session {
 
 /// Talks to Supabase: signing in, and calling the functions of the database.
 class Server {
-  Server(this.url, this.key, {http.Client? client})
+  Server(this.url, this.key, {http.Client? client, this.prove})
       : _http = client ?? http.Client();
 
   final String url;
 
   /// The public key of the project. It only says which project this is.
   final String key;
+
+  /// Proves that a person is there, for signing up and in. Works once each.
+  final Future<String?> Function()? prove;
 
   final http.Client _http;
   static const _saved = 'ping_session';
@@ -159,8 +164,18 @@ class Server {
 
   Future<Map<String, dynamic>> _auth(String path, Map<String, Object?> body,
       {String method = 'POST', String? token}) async {
-    final answer =
-        await _post('$url/auth/v1/$path', body, method: method, token: token);
+    final asks = path == 'signup' ||
+        path == 'token?grant_type=password' ||
+        path.startsWith('recover');
+    final proof = asks ? await prove?.call() : null;
+    final answer = await _post(
+        '$url/auth/v1/$path',
+        {
+          ...body,
+          if (proof != null) 'gotrue_meta_security': {'captcha_token': proof},
+        },
+        method: method,
+        token: token);
     Object? json;
     try {
       json = answer.body.isEmpty ? null : jsonDecode(answer.body);
@@ -172,8 +187,13 @@ class Server {
     final code = '${map['error_code'] ?? map['error'] ?? map['code'] ?? ''}';
     final message =
         '${map['msg'] ?? map['error_description'] ?? map['message'] ?? ''}';
+    // What `before_sign_up` in the database says.
+    if (message.contains('getting an update')) Updating.instance.isOn = true;
     throw DbException(
         switch (code) {
+          'captcha_failed' => 'not-human',
+          _ when message.contains('an email address that you keep') =>
+            'throwaway-email',
           'invalid_credentials' || 'invalid_grant' => 'invalid-credential',
           'user_already_exists' || 'email_exists' => 'email-already-in-use',
           'weak_password' => 'weak-password',
@@ -271,6 +291,7 @@ class Server {
         json = const {};
       }
       final code = '${json['code'] ?? ''}', text = '${json['message'] ?? ''}';
+      if (code == 'PT503') Updating.instance.isOn = true;
       // The sign-in ran out.
       if (!again && token != null && code.startsWith('PGRST3')) continue;
       throw DbException(

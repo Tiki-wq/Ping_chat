@@ -62,6 +62,9 @@ class _AdminScreenState extends State<AdminScreen> with WidgetsBindingObserver {
   bool _failed = false;
   bool _busy = false;
 
+  /// Null if it is not known.
+  bool? _closed;
+
   @override
   void initState() {
     super.initState();
@@ -96,10 +99,34 @@ class _AdminScreenState extends State<AdminScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       _live.value = view;
       if (_failed) setState(() => _failed = false);
+      final closed = await widget.service
+          .isUpdating()
+          .then<bool?>((v) => v)
+          .catchError((Object _) => null);
+      if (mounted && closed != _closed) setState(() => _closed = closed);
     } catch (_) {
       if (mounted && !_failed) setState(() => _failed = true);
     } finally {
       _busy = false;
+    }
+  }
+
+  Future<void> _setClosed(bool closed) async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (closed) {
+      final sure = await confirm(context,
+          title: 'Close Ping for now?',
+          text: 'Everybody but the admins sees “Ping is getting an update”, '
+              'and nobody can write or sign up until you open it again.',
+          action: 'Close Ping');
+      if (!sure || !mounted) return;
+    }
+    try {
+      await widget.service.setUpdating(closed);
+      if (mounted) setState(() => _closed = closed);
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text('That did not go through. Please try again.')));
     }
   }
 
@@ -209,6 +236,21 @@ class _AdminScreenState extends State<AdminScreen> with WidgetsBindingObserver {
                           : 'Only you can see this page. It keeps itself up to '
                               'date, and never shows what people write to each '
                               'other.'),
+                  if (_closed case final closed?)
+                    SettingsGroup(
+                        rows: [
+                          SettingsRow(
+                            icon: CupertinoIcons.wrench_fill,
+                            color: const Color(0xFFB35900),
+                            label: 'Closed for an update',
+                            isOn: closed,
+                            onChanged: _setClosed,
+                          ),
+                        ],
+                        note: closed
+                            ? 'Only admins can use Ping now. Don’t forget to '
+                                'open it again.'
+                            : 'Shows everybody “Ping is getting an update”.'),
                 ],
               ),
             ),
