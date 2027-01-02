@@ -89,6 +89,10 @@ abstract class ChatService {
   Future<void> sendAnnouncement(String words);
   Future<void> endAnnouncement();
 
+  /// Whether Ping is closed to everybody but the admins.
+  Future<bool> isUpdating();
+  Future<void> setUpdating(bool value);
+
   /// A hundred people at most, after the first [skip].
   Future<List<AdminPerson>> adminEveryone(String search, int skip);
 

@@ -17,6 +17,7 @@ import '../own_stickers.dart';
 import '../people.dart';
 import '../referral.dart';
 import '../truth_or_dare.dart';
+import '../updating.dart';
 import '../wallpapers.dart';
 import 'announce.dart';
 import 'call_service.dart';
@@ -335,7 +336,11 @@ class OnlineChatService implements ChatService {
       }
     }
     final session = _server.session.value;
-    if (session == null) return;
+    if (session == null) {
+      // Signed in, the first question already tells.
+      Updating.instance.check().ignore();
+      return;
+    }
     _db.open();
     // A failure goes to the splash, which offers to try again. You are still
     // signed in, so the sign-in page would be wrong.
@@ -727,6 +732,14 @@ class OnlineChatService implements ChatService {
   @override
   Future<void> endAnnouncement() =>
       _server.call('admin_end_announcement', const {});
+
+  @override
+  Future<bool> isUpdating() async =>
+      await _server.call('is_updating', const {}) == true;
+
+  @override
+  Future<void> setUpdating(bool value) =>
+      _server.call('admin_set_updating', {'value': value});
 
   @override
   Future<List<AdminPerson>> adminEveryone(String search, int skip) async =>
@@ -1233,6 +1246,9 @@ class OnlineChatService implements ChatService {
         'email-already-in-use' => 'An account already uses that email.',
         'invalid-email' => 'That email address is not valid.',
         'weak-password' => 'Choose a stronger password.',
+        'throwaway-email' => 'Use an email address that you keep.',
+        'not-human' =>
+          'We could not check that you are a person. Please try again.',
         'invalid-credential' => 'Wrong email or password.',
         'unavailable' => 'No internet connection.',
         'too-many-requests' =>

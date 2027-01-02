@@ -846,6 +846,14 @@ class DemoChatService implements ChatService {
   @override
   Future<void> endAnnouncement() async => _announcement = null;
 
+  bool _updating = false;
+
+  @override
+  Future<bool> isUpdating() async => _updating;
+
+  @override
+  Future<void> setUpdating(bool value) async => _updating = value;
+
   @override
   Future<List<AdminPerson>> adminEveryone(String search, int skip) async => [
         for (final (i, p) in _people.indexed)

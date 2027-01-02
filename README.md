@@ -106,6 +106,19 @@ sh deploy.sh
 
 This updates the notifications server, builds the app and puts it on Firebase Hosting. Phones that still have an older version open update themselves.
 
+To close Ping for a while, switch on "Closed for an update" under Me, Admin. Everybody else sees "Ping is getting an update", and the database refuses them too. To do it without the app, run this in the SQL editor of Supabase, with `false` to open it again:
+
+```
+update ping.settings set closed = true;
+```
+
+## Keep robots out
+
+`supabase/migrations/0014_bots.sql` limits how many people one account or one address can look up. Run it in the SQL editor. Two more switches are in the dashboards:
+
+1. **Sign-ups from one address:** in Supabase, open Authentication, Hooks, and choose `before_sign_up` for "Before User Created". It allows 20 new accounts in an hour for each address, and no throwaway emails.
+2. **Robot check:** make a free Turnstile widget on Cloudflare for the addresses of Ping. Put its site key in `lib/supabase_config.dart` as `defaultValue` of `turnstileKey`, and run `sh deploy.sh`. After a day, when everybody has the new version, switch on CAPTCHA protection in Supabase under Authentication, Attack Protection, with the secret key. The other way round, nobody can sign in. The phone apps have no such check yet, so don't switch it on once they are in the stores.
+
 ## Keep a copy
 
 ```
